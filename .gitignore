@@ -40,6 +40,14 @@ env/
 *.pcert1
 *.acl2x
 
+# Node / JavaScript
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# Downloaded browser binaries (Playwright / Marp)
+acl2-trustworthy-ai/chrome/
+
 # IDE
 .vscode/
 .idea/

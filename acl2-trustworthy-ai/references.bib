@@ -1,0 +1,417 @@
+% references.bib -- curated for "ACL2 For Trustworthy AI" (ACL2 Workshop 2026 rump session)
+% Entries marked "note = {VERIFY: ...}" are ones I could not fully confirm; check before publication.
+
+@misc{lenat2023getting,
+  author       = {Lenat, Doug and Marcus, Gary},
+  title        = {Getting from Generative AI to Trustworthy AI: What {LLMs} might learn from {Cyc}},
+  year         = {2023},
+  eprint       = {2308.04445},
+  archivePrefix= {arXiv},
+  primaryClass = {cs.LG},
+  note         = {21 pages, 1 figure. Posted 31 Jul 2023; Doug Lenat died 31 Aug 2023}
+}
+
+@misc{charlotin2026cases,
+  author = {Charlotin, Damien},
+  title  = {{AI} Hallucination Cases Database},
+  year   = {2026},
+  url    = {https://www.damiencharlotin.com/hallucinations/},
+  note   = {Last updated 12 Nov 2026: 2,292 judicial decisions; 1,877 fabricated authorities,
+            971 misrepresented, 607 false quotes; 1,553 USA / 245 Canada / 112 Australia / 91 UK. CC BY 4.0}
+}
+
+@misc{chen2025cotfaithful,
+  author = {Chen, Yanda and Benton, Joe and Radhakrishnan, Ansh and Uesato, Jonathan and
+            Denison, Carson and Schulman, John and Somani, Arushi and Hase, Peter and
+            Wagner, Misha and Roger, Fabien and Mikulik, Vlad and Bowman, Samuel R. and
+            Leike, Jan and Kaplan, Jared and Perez, Ethan},
+  title  = {Reasoning Models Don't Always Say What They Think},
+  year   = {2025},
+  eprint = {2505.05410},
+  note   = {CoT reveal rate of planted hints often below 20\%; RL improves faithfulness then plateaus}
+}
+
+@misc{kalai2025hallucinate,
+  author = {Kalai, Adam Tauman and Nachum, Ofir and Vempala, Santosh S. and Zhang, Edwin},
+  title  = {Why Language Models Hallucinate},
+  year   = {2025},
+  eprint = {2509.04664},
+  note   = {Argues hallucination follows from scoring that rewards guessing; proposes benchmark rescoring}
+}
+
+@misc{mirzadeh2024gsmsymbolic,
+  author = {Mirzadeh, Iman and Alizadeh, Keivan and Shahrokhi, Hooman and Tuzel, Oncel and
+            Bengio, Samy and Farajtabar, Mehrdad},
+  title  = {{GSM-Symbolic}: Understanding the Limitations of Mathematical Reasoning in {LLMs}},
+  year   = {2024},
+  eprint = {2410.05229}
+}
+
+@misc{shojaee2025illusion,
+  author = {Shojaee, Parshin and Mirzadeh, Iman and Alizadeh, Keivan and others},
+  title  = {The Illusion of Thinking: Understanding the Strengths and Limitations of Reasoning
+            Models via the Lens of Problem Complexity},
+  year   = {2025},
+  eprint = {2506.06941},
+  note   = {NeurIPS 2025; collapse at high compositional depth}
+}
+
+@misc{llmfailures2026,
+  author = {Anonymous},
+  title  = {Large Language Model Reasoning Failures: A Comprehensive Survey},
+  year   = {2026},
+  eprint = {2602.06176},
+  note   = {VERIFY: confirm author list and publication status before citing}
+}
+
+@inproceedings{press2023faithfate,
+  author    = {Press, Ofir and Zhang, Minhang and Minervini, Pasquale and Schmidt, Ludwig and
+               Szlam, Arthur and Razeghi, Yasaman},
+  title     = {Faith and Fate: Limits of Transformers on Compositionality},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2023},
+  note      = {VERIFY arXiv id 2305.18654}
+}
+
+@misc{zhang2024fusion,
+  author = {Zhang, Yedi and Cai, Yufan and Zuo, Xinyue and Luan, Xiaokun and Wang, Kailong and
+            Hou, Zhe and Zhang, Yifan and Wei, Zhiyuan and Sun, Meng and Sun, Jun and Sun, Jing and
+            Dong, Jin Song},
+  title  = {The Fusion of Large Language Models and Formal Methods for Trustworthy {AI} Agents: A Roadmap},
+  year   = {2024},
+  eprint = {2412.06512}
+}
+
+@article{cacm2026synergy,
+  author  = {Sun, Jing and others},
+  title   = {Synergizing {LLMs} and Formal Methods for Neural-Symbolic Reasoning},
+  journal = {Communications of the ACM},
+  year    = {2026},
+  month   = nov,
+  note    = {Research highlight: ``LLMs propose candidate artifacts and formal methods gate acceptance
+             with machine-checkable certificates.'' VERIFY full author list and DOI}
+}
+
+@article{formalreasoningllms2026,
+  title   = {Formal Reasoning Meets {LLMs}: Toward {AI} for Mathematics and Beyond},
+  journal = {ACM (Computing Surveys / CACM)},
+  year    = {2026},
+  doi     = {10.1145/3750038},
+  note    = {VERIFY: venue, authors, month (appeared Feb 2026)}
+}
+
+@misc{tao2025equational,
+  author = {Tao, Terence and collaborators},
+  title  = {The Equational Theories Project},
+  year   = {2025},
+  eprint = {2512.07087},
+  note   = {All 22{,}028{,}942 implications among 4{,}694 equational laws decided and formalized in
+            Lean by 14 Apr 2025; humans + ATPs + LLMs. VERIFY full subtitle/author list}
+}
+
+@misc{novikov2025alphaevolve,
+  author = {Novikov, Alexander and Vuji{\v c}i{\'c}, Nenad and others},
+  title  = {AlphaEvolve: A Coding Agent for Scientific and Algorithmic Discovery},
+  year   = {2025},
+  eprint = {2506.13131},
+  note   = {48 scalar multiplications for $4\times4$ complex matrices (vs Strassen's 49, 1969);
+            DeepMind released verification notebooks (github/google-deepmind/alphaevolve_results)}
+}
+
+@misc{wu2025progent,
+  author = {Wu, Yuhao and others},
+  title  = {Progent: Securing {AI} Agents with Privilege Control},
+  year   = {2025},
+  eprint = {2504.11703},
+  note   = {VERIFY author list; DSL for tool-call privilege policies, not machine-checked enforcement}
+}
+
+@inproceedings{agentspec2026,
+  title     = {{AgentSpec}: Customizable Runtime Enforcement for Safe and Reliable {LLM} Agents},
+  booktitle = {Proceedings of the ACM on Software Engineering (FSE)},
+  year      = {2026},
+  doi       = {10.1145/3744916.3764546},
+  note      = {VERIFY: authors, exact venue/date}
+}
+
+@article{wisnesky2024cedar,
+  author = {Wisnesky, Ryan and others},
+  title  = {How We Built Cedar: A Verification-Guided Approach},
+  year   = {2024},
+  eprint = {2407.01688},
+  note   = {Executable Lean model of a production authorization engine + differential testing;
+            VERIFY author list}
+}
+
+@misc{rushby2024assurance,
+  author = {Rushby, John},
+  title  = {Assurance of {AI} Systems From a Dependability Perspective},
+  year   = {2024},
+  eprint = {2407.13948},
+  note   = {Argues classical assurance requires near-complete understanding of critical components}
+}
+
+@misc{harrison2024assurance2,
+  author = {Harrison, William and others},
+  title  = {Confidence in Assurance 2.0 Cases},
+  year   = {2024},
+  eprint = {2409.10665},
+  note   = {VERIFY author list; claims/argument/evidence with defeaters}
+}
+
+@misc{darpaassured,
+  author = {{DARPA}},
+  title  = {Assured Autonomy: Continual Assurance of Learning-Enabled Cyber-Physical Systems},
+  year   = {2026},
+  url    = {https://www.darpa.mil/research/programs/assured-autonomy},
+  note   = {Program page; provisional design-time assurance plus continuous runtime monitoring}
+}
+
+@techreport{cisa2025understanding,
+  author      = {{CISA, DARPA, OUSD(R\&E), NSA}},
+  title       = {Closing the Software Understanding Gap},
+  institution = {U.S. Government},
+  year        = {2025},
+  month       = jan,
+  url         = {https://media.defense.gov/2025/Jan/16/2003629074/-1/-1/1/Joint-Guide-Closing-the-Software-Understanding-Gap.PDF},
+  note        = {Recommends mathematically rigorous formal methods and AI for software assurance}
+}
+
+@techreport{nist2023airmf,
+  author      = {{NIST}},
+  title       = {Artificial Intelligence Risk Management Framework ({AI} {RMF} 1.0)},
+  institution = {NIST},
+  number      = {NIST AI 100-1},
+  year        = {2023},
+  note        = {Seven characteristics: valid and reliable; safe; secure and resilient;
+                 accountable and transparent; explainable and interpretable; privacy-enhanced;
+                 fair with harmful bias managed}
+}
+
+@techreport{nist2024genai,
+  author      = {{NIST}},
+  title       = {{AI} Risk Management Framework: Generative {AI} Profile},
+  institution = {NIST},
+  number      = {NIST-AI-600-1},
+  year        = {2024},
+  note        = {Also: concept note for an AI RMF Profile on Trustworthy AI in Critical
+                 Infrastructure, released 7 Apr 2026}
+}
+
+@misc{euaiact2024,
+  title = {Regulation ({EU}) 2024/1689 laying down harmonised rules on artificial intelligence ({AI} Act)},
+  year  = {2024},
+  note  = {In force 1 Aug 2024; Art.~13 transparency/traceability/logging duties for high-risk systems}
+}
+
+@misc{euomnibus2026,
+  title = {Regulation ({EU}) 2026/1744 amending Regulation ({EU}) 2024/1689 (Digital Omnibus on {AI})},
+  year  = {2026},
+  note  = {Published OJ 24 Jul 2026, in force 27 Jul 2026; Annex III high-risk obligations
+           deferred to 2 Dec 2027 and Annex I embedded systems to 2 Aug 2028}
+}
+
+@misc{iso6254,
+  author = {{ISO/IEC}},
+  title  = {{ISO/IEC} {TS} 6254:2025 Information technology --- Artificial intelligence ---
+            Objectives and approaches for explainability and interpretability of {ML} models
+            and {AI} systems},
+  year   = {2025},
+  note   = {Published September 2025}
+}
+
+@techreport{hleg2019,
+  author      = {{High-Level Expert Group on Artificial Intelligence}},
+  title       = {Ethics Guidelines for Trustworthy {AI}},
+  institution = {European Commission},
+  year        = {2019},
+  note        = {Trustworthy AI = lawful + ethical + robust; seven technical requirements}
+}
+
+@article{jobin2019landscape,
+  author  = {Jobin, Anna and Ienca, Marcello and Vayena, Effy},
+  title   = {The global landscape of {AI} ethics guidelines},
+  journal = {Nature Machine Intelligence},
+  volume  = {1},
+  number  = {11},
+  pages   = {546--547},
+  year    = {2019}
+}
+
+@article{dung1995argumentation,
+  author  = {Dung, Phan Minh},
+  title   = {On the acceptability of arguments and its fundamental role in nonmonotonic reasoning,
+             logic programming and n-people games},
+  journal = {Artificial Intelligence},
+  volume  = {77},
+  number  = {2},
+  pages   = {321--357},
+  year    = {1995}
+}
+
+@article{reiter1980default,
+  author  = {Reiter, Raymond},
+  title   = {A logic for default reasoning},
+  journal = {Artificial Intelligence},
+  volume  = {13},
+  number  = {1--2},
+  pages   = {81--132},
+  year    = {1980}
+}
+
+@article{mccarthy1980circumscription,
+  author  = {McCarthy, John},
+  title   = {Circumscription---a form of non-monotonic reasoning},
+  journal = {Artificial Intelligence},
+  volume  = {13},
+  number  = {1--2},
+  pages   = {27--39},
+  year    = {1980}
+}
+
+@article{agm1985beliefrevision,
+  author  = {Alchourr{\'o}n, Carlos E. and G{\"a}rdenfors, Peter and Makinson, David},
+  title   = {On the logical theory of theories: some fundamental concepts in the area of belief change},
+  journal = {The Journal of Symbolic Logic},
+  volume  = {50},
+  number  = {4},
+  pages   = {510--530},
+  year    = {1985}
+}
+
+@book{guha2007contexts,
+  author    = {Guha, R. V.},
+  title     = {Contexts: A Formalization and Its Applications},
+  publisher = {MIT Press},
+  year      = {2007},
+  note      = {The formal backbone of Cyc microtheories --- cite when mapping desideratum 11 to locales/theories}
+}
+
+@book{lenat1990building,
+  author    = {Lenat, Douglas B. and Guha, R. V.},
+  title     = {Building Large Knowledge-Based Systems: Representation and Inference in the Cyc Project},
+  publisher = {Addison-Wesley / McGraw-Hill},
+  year      = {1990}
+}
+
+@article{lenat1986cyc,
+  author  = {Lenat, Douglas B. and Prakash, M. and Shepherd, M.},
+  title   = {{CYC}: Using common sense knowledge to overcome brittleness and knowledge acquisition bottlenecks},
+  journal = {AI Magazine},
+  volume  = {6},
+  number  = {4},
+  pages   = {65--85},
+  year    = {1986}
+}
+
+@article{lenat1995rise,
+  author  = {Lenat, Douglas B.},
+  title   = {The Rise and Stagnation of Expert Systems},
+  journal = {AI Magazine},
+  volume  = {16},
+  number  = {1},
+  pages   = {71--82},
+  year    = {1995},
+  note    = {VERIFY page range; Lenat on the knowledge-acquisition bottleneck}
+}
+
+@article{davis2015commonsense,
+  author  = {Davis, Ernest and Marcus, Gary},
+  title   = {Commonsense reasoning and commonsense knowledge in artificial intelligence},
+  journal = {Communications of the ACM},
+  volume  = {58},
+  number  = {9},
+  pages   = {92--103},
+  year    = {2015}
+}
+
+@inproceedings{klein2009sel4,
+  author    = {Klein, Gerwin and Elphinstone, Kevin and Heiser, Gernot and others},
+  title     = {se{L}4: Unbreaking the Model --- Time for Verified Binary Code in Critical Systems},
+  booktitle = {ACM SIGOPS Operating Systems Review (SOSP)},
+  year      = {2009}
+}
+
+@article{leroy2009compcert,
+  author  = {Leroy, Xavier},
+  title   = {Formal Verification of an Optimizing Compiler},
+  journal = {Journal of Functional Programming},
+  volume  = {19},
+  number  = {4},
+  pages   = {365--431},
+  year    = {2009}
+}
+
+@inproceedings{kumar2014cakeml,
+  author    = {Kumar, Ramana and Norrish, Michael and Myreen, Magnus O.},
+  title     = {Cake{ML}: A Verified Implementation of {ML}},
+  booktitle = {POPL},
+  year      = {2014}
+}
+
+@article{battaglia2011milawa,
+  author  = {Battaglia, Jason and Gamble, Ben and Heintz, Robert},
+  title   = {A Mechanically Verified, Efficient, Whole-World-Requiring-No-Trust Proof Checker},
+  journal = {Journal of Automated Reasoning},
+  volume  = {47},
+  number  = {2},
+  pages   = {143--195},
+  year    = {2011},
+  note    = {VERIFY pages; Milawa kernel verified in ACL2}
+}
+
+@inproceedings{myreen2013milawasound,
+  author    = {Myreen, Magnus O.},
+  title     = {The Reflective Milawa Theorem Prover Is Sound},
+  booktitle = {Interactive Theorem Proving (ITP)},
+  year      = {2013},
+  note      = {VERIFY venue/year; HOL4 proof that the $\sim$2{,}000-line Milawa kernel is sound,
+               extended to the Jitawa runtime on x86 (see books/projects/milawa in the ACL2 community books)}
+}
+
+@misc{nnv3_2026,
+  author = {{VeriDAR / UIUC NNV group}},
+  title  = {{NNV3}: Expanding Neural Network Verification to New Frontiers},
+  year   = {2026},
+  eprint = {2609.30050},
+  note   = {VERIFY author list; set-based reachability for DNNs and learning-enabled CPS}
+}
+
+@misc{willison2025lethaltrifecta,
+  author = {Willison, Simon},
+  title  = {The Lethal Trifecta for {AI} Agents},
+  year   = {2025},
+  howpublished = {\url{https://simonwillison.net/}},
+  note   = {VERIFY exact URL/date (Sep 2025): private data + untrusted content + external channel}
+}
+
+@misc{white2026verifiedagent,
+  author = {White, Jim},
+  title  = {{ACL2} Verified Agent: a formally verified {ReAct} agent with {MCP} tool access},
+  year   = {2026},
+  url    = {https://github.com/wiki3-ai/verified-agent},
+  note   = {Theorems: permission-safety, budget-bounds-after-deduct, termination-by-max-steps,
+            truncate-preserves-system-prompt, add-tool-result-preserves-*}
+}
+
+@misc{myers2026wasmcodegen,
+  author = {Myers, Ray and White, Jim},
+  title  = {WASM semantics in {ACL2}: spec-driven {ATC} code generation},
+  year   = {2026},
+  url    = {https://github.com/jimwhite/wasm-acl2/tree/main/codegen},
+  note   = {18 opcodes generated from ACL2 spec functions; real wat2wasm fixtures (gcd, factorial, is\_prime, collatz)}
+}
+
+@misc{acl2lean2026,
+  author = {Dodds, Mike},
+  title  = {{ACL2Lean}: replaying {ACL2} proofs as kernel-checked Lean proofs},
+  year   = {2026},
+  url    = {https://github.com/OathTech/ACL2Lean}
+}
+
+@misc{awesomeverifiedagents2026,
+  author = {Myers, Ray and contributors},
+  title  = {Awesome Verified Coding Agents},
+  year   = {2026},
+  url    = {https://github.com/raymyers/awesome-verified-coding-agents}
+}
