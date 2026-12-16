@@ -17,7 +17,7 @@ This project demonstrates how to build AI agents with **formally verified decisi
 - ✅ **Budget tracking** for tokens and time
 - ✅ **Context management** with sliding window truncation that preserves system prompts
 - ✅ **Bounded chat turns** use the agent state's max-steps and must-respond conditions
-- ✅ **MCP integration** for ACL2 code execution with persistent sessions (requires `mcp-proxy` when the ACL2 runtime calls the stdio server)
+- ✅ **MCP 2.x integration** for ACL2 code execution with persistent ACL2 sessions (stateless `2026-07-28` Streamable HTTP; the ACL2 client connects directly to `acl2-mcp --http-port 8000`)
 - ✅ **LLM integration** via Unsloth Desktop, LM Studio, OpenAI, or compatible providers
 - ✅ **Cloud provider support** with OpenAI, custom endpoints (Anthropic, Azure planned)
 - ✅ **Parinfer integration** to auto-fix unbalanced parens in LLM-generated code
@@ -141,14 +141,19 @@ Use `make execute-notebooks` to re-run existing notebooks without regenerating
 them.
 
 > The ACL2-side client (`src/mcp-client.lisp`, for an ACL2 agent that calls
-> MCP itself) speaks Streamable HTTP. If you want to try that, put `mcp-proxy`
-> in front of the stdio server (it pins `mcp<2`, so use a separate venv):
+> MCP itself) speaks MCP 2.x Streamable HTTP. Start `acl2-mcp` with its built-in
+> HTTP listener; it serves the stateless `2026-07-28` protocol at `/mcp`:
 >
 > ```bash
-> python3 -m venv .venv-mcp-proxy
-> .venv-mcp-proxy/bin/pip install mcp-proxy
-> .venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
+> ACL2=/path/to/acl2/saved_acl2 \
+> ACL2_SYSTEM_BOOKS=/path/to/acl2/books \
+>   acl2-mcp --http-port 8000
 > ```
+>
+> The listener binds to `127.0.0.1` by default. No `mcp-proxy` wrapper or
+> initialization handshake is needed: each request carries the MCP 2.x `_meta`
+> envelope and `mcp-*` headers directly. `mcp-connect` still calls the
+> `start_session` tool to keep a persistent ACL2 session alive.
 
 ### 3a. ACL2 KG MCP (optional)
 
@@ -273,9 +278,9 @@ ACL2:
 (chat-unsloth state)
 ```
 
-Note: the interactive loop tries to connect to `acl2-mcp` over HTTP at
-`http://localhost:8000/mcp` for code execution; if `mcp-proxy` is not
-running it continues without code execution (see the note in step 3).
+Note: the interactive loop tries to connect to `acl2-mcp` over MCP 2.x HTTP at
+`http://localhost:8000/mcp` for code execution; if `acl2-mcp --http-port 8000`
+is not running it continues without code execution (see the note in step 3).
 
 ### 4a. Alternative: LM Studio
 
@@ -512,6 +517,9 @@ cd acl2-kg-mcp && python -m pytest   # Weaviate-backed tests skip if unavailable
 # Provision parinfer + kernelspec once; VS Code launches acl2-mcp over stdio
 # automatically via the mcp.servers entry in devcontainer.json
 acl2-mcp-install
+
+# Optional: serve MCP 2.x Streamable HTTP for the ACL2 mcp-client book
+acl2-mcp --http-port 8000
 ```
 
 ## Design Philosophy

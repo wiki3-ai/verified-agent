@@ -1,5 +1,6 @@
 """ACL2 MCP Server implementation."""
 
+import argparse
 import asyncio
 import ctypes
 import json
@@ -3095,10 +3096,8 @@ app: Server = Server(
 )
 
 
-async def run() -> None:
-    """Run the server."""
-    # Make a parinfer library and the kernelspec available if pip did not get
-    # a chance to (for example in an editable install).
+async def _prepare_runtime() -> None:
+    """Make parinfer and the ACL2 Jupyter kernelspec available if needed."""
     from .provision import ensure_kernelspec, ensure_parinfer
 
     await asyncio.to_thread(ensure_parinfer)
@@ -3109,6 +3108,11 @@ async def run() -> None:
             await asyncio.to_thread(ensure_kernelspec, resolve_kernel_name())
         except Exception as exc:
             logger.warning("Could not prepare the ACL2 kernelspec: %s", exc)
+
+
+async def run() -> None:
+    """Run the server over stdio."""
+    await _prepare_runtime()
     try:
         async with stdio_server() as (read_stream, write_stream):
             await app.run(
@@ -3121,6 +3125,24 @@ async def run() -> None:
         await session_manager.cleanup_all()
 
 
+async def run_http(host: str, port: int) -> None:
+    """Run the server over MCP 2.x Streamable HTTP at /mcp."""
+    import uvicorn
+
+    await _prepare_runtime()
+    http_app = app.streamable_http_app(
+        streamable_http_path="/mcp",
+        json_response=True,
+        host=host,
+    )
+    config = uvicorn.Config(http_app, host=host, port=port, log_level="info")
+    server = uvicorn.Server(config)
+    try:
+        await server.serve()
+    finally:
+        await session_manager.cleanup_all()
+
+
 def main() -> None:
     """Main entry point for the server."""
     # Ignore SIGPIPE to prevent broken pipe errors when clients disconnect
@@ -3128,7 +3150,24 @@ def main() -> None:
     if hasattr(signal, 'SIGPIPE'):
         signal.signal(signal.SIGPIPE, signal.SIG_IGN)
 
-    asyncio.run(run())
+    parser = argparse.ArgumentParser(description="ACL2 MCP 2.x server")
+    parser.add_argument(
+        "--http-port",
+        type=int,
+        default=None,
+        metavar="PORT",
+        help="Serve MCP 2.x Streamable HTTP at /mcp on PORT instead of stdio",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="HTTP listen address (default: 127.0.0.1)",
+    )
+    args = parser.parse_args()
+    if args.http_port is not None:
+        asyncio.run(run_http(args.host, args.http_port))
+    else:
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

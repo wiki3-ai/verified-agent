@@ -190,51 +190,57 @@ python -m acl2_mcp.server
 
 ### Running as HTTP Service
 
-For HTTP clients (for example the ACL2 `mcp-client` book), put `mcp-proxy` in
-front of the stdio server. This is a local, unauthenticated endpoint; keep it
-bound to localhost unless you add authentication.
+For HTTP clients (for example the ACL2 `mcp-client` book), start the built-in
+MCP 2.x Streamable HTTP listener. This is a local, unauthenticated endpoint; it
+binds to `127.0.0.1` by default. Keep it on localhost unless you add
+authentication.
 
 ```bash
-pip install mcp-proxy
-
 ACL2=/path/to/acl2/saved_acl2 \
 ACL2_SYSTEM_BOOKS=/path/to/acl2/books \
-  mcp-proxy acl2-mcp --transport streamablehttp --port 8000 \
-  --allow-origin='*' --pass-environment
+  acl2-mcp --http-port 8000
 ```
 
-Streamable HTTP requires an initialization handshake, the returned
-`Mcp-Session-Id` on every later request, and an `Accept` header that includes
-`text/event-stream`. A call made without initializing first returns
-`400 Bad Request: Missing session ID`.
+The endpoint is `http://127.0.0.1:8000/mcp`. The MCP 2.x `2026-07-28` protocol
+is stateless per request: there is no initialize handshake and no
+`Mcp-Session-Id` header. Every POST must include:
+
+- `params._meta` with
+  `"io.modelcontextprotocol/protocolVersion":"2026-07-28"` and
+  `"io.modelcontextprotocol/clientCapabilities":{}`
+- `mcp-protocol-version: 2026-07-28`
+- `mcp-method: <JSON-RPC method>`
+- `Content-Type: application/json` and
+  `Accept: application/json, text/event-stream`
+- for `tools/call`, also `mcp-name: <tool name>`
 
 ```bash
-# 1. Initialize and capture the session id.
-SID=$(curl -sS -D - -o /tmp/acl2-init.json \
-  -X POST http://localhost:8000/mcp \
+# List tools.
+curl -sS -X POST http://127.0.0.1:8000/mcp \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{
-        "protocolVersion":"2024-11-05","capabilities":{},
-        "clientInfo":{"name":"curl-client","version":"1.0.0"}}}' \
-  | awk 'tolower($1)=="mcp-session-id:" {print $2}' | tr -d '\r')
+  -H 'mcp-protocol-version: 2026-07-28' \
+  -H 'mcp-method: tools/list' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{
+        "_meta":{
+          "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities":{}}}}'
 
-# 2. Reuse that session id for tools/list and tools/call.
-curl -sS -X POST http://localhost:8000/mcp \
+# Call a tool.
+curl -sS -X POST http://127.0.0.1:8000/mcp \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
-  -H "Mcp-Session-Id: $SID" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-
-curl -sS -X POST http://localhost:8000/mcp \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  -H "Mcp-Session-Id: $SID" \
-  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+  -H 'mcp-protocol-version: 2026-07-28' \
+  -H 'mcp-method: tools/call' \
+  -H 'mcp-name: evaluate' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+        "_meta":{
+          "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities":{}},
         "name":"evaluate","arguments":{"code":"(+ 1 2)"}}}'
 ```
 
-Stop `mcp-proxy` to end the HTTP endpoint; ACL2 sessions it created are
+Stop `acl2-mcp` to end the HTTP endpoint; ACL2 sessions it created are
 terminated with the server process.
 
 ### Configuring in ZCode

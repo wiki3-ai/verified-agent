@@ -188,9 +188,10 @@ See `tests/test_security.py` for complete test coverage.
 
 ## Best Practices for Deployment
 
-1. **Run Locally Only**: Prefer stdio. If you use `mcp-proxy` for HTTP, keep it
-   bound to localhost and add authentication before exposing it; the server has
-   no authentication of its own
+1. **Run Locally Only**: Prefer stdio. If you use `acl2-mcp --http-port` for
+   HTTP, keep it bound to localhost (the default is `127.0.0.1`) and add
+   authentication before exposing it; the server has no authentication of its
+   own
 2. **Trusted Clients**: Only allow trusted clients (e.g., ZCode)
 3. **Single User**: Do not use in multi-user or multi-tenant environments
 4. **Trusted Code**: Only execute ACL2 code you trust (ACL2 has full system access)

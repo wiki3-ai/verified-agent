@@ -1,4 +1,4 @@
-; MCP Client -- HTTP client for Model Context Protocol
+; MCP Client -- HTTP client for Model Context Protocol 2.x
 ;
 ; Copyright (C) 2025
 ;
@@ -6,13 +6,15 @@
 ;
 ; Author: AI Assistant with human guidance
 ;
-; This book provides an MCP client for calling tools on an MCP server
-; via HTTP (using mcp-proxy or similar HTTP wrapper).
-; Uses the same oracle-based pattern as llm-client.lisp.
+; This book provides an MCP 2.x client for calling tools on an MCP server
+; via Streamable HTTP.  The 2026-07-28 protocol is stateless per request:
+; each POST carries the protocol/client envelope in params._meta and uses
+; mcp-protocol-version, mcp-method, and mcp-name headers, with no initialize
+; handshake or Mcp-Session-Id transport session.
 ;
-; DESIGN: The MCP connection encapsulates both:
-;   1. MCP transport session (Mcp-Session-Id header for HTTP transport)
-;   2. ACL2 persistent session (for fast code execution without banner)
+; DESIGN: The MCP connection encapsulates:
+;   1. The HTTP endpoint
+;   2. An optional persistent ACL2 session (for fast code execution)
 ;
 ; The agent logic sees only an opaque mcp-connection - no session IDs exposed.
 ; To use multiple ACL2 sessions, create multiple mcp-connections.
@@ -34,9 +36,11 @@
 ;; Configuration
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-;; Default MCP server endpoint (mcp-proxy or uvx mcp-server-http)
+;; Default MCP 2.x Streamable HTTP endpoint
 (defconst *mcp-default-endpoint* 
   "http://localhost:8000/mcp")
+
+(defconst *mcp-protocol-version* "2026-07-28")
 
 (defconst *mcp-connect-timeout* 10)   ; seconds
 (defconst *mcp-read-timeout* 60)      ; seconds (higher for ACL2 operations)
@@ -46,7 +50,6 @@
 ;;
 ;; An MCP connection encapsulates:
 ;;   - endpoint: URL of the MCP server
-;;   - transport-session-id: MCP protocol session (Mcp-Session-Id header)
 ;;   - acl2-session-id: Persistent ACL2 process session (for fast execution)
 ;;
 ;; Agent code treats this as opaque. Multiple connections = multiple sessions.
@@ -54,16 +57,14 @@
 
 (fty::defprod mcp-connection
   ((endpoint stringp :default "")
-   (transport-session-id stringp :default "")
    (acl2-session-id stringp :default ""))
   :tag :mcp-connection
   :layout :tree)
 
-;; Predicate for valid connection (has non-empty endpoint and transport session)
+;; Predicate for a valid connection (has a non-empty endpoint)
 (define mcp-connection-valid-p ((conn mcp-connection-p))
   :returns (valid booleanp)
-  (and (not (equal (mcp-connection->endpoint conn) ""))
-       (not (equal (mcp-connection->transport-session-id conn) ""))))
+  (not (equal (mcp-connection->endpoint conn) "")))
 
 ;; Check if connection has a persistent ACL2 session
 (define mcp-connection-has-acl2-session-p ((conn mcp-connection-p))
@@ -94,17 +95,18 @@
 ;;       or: {"jsonrpc":"2.0","error":{"code":...,"message":...},"id":1}
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-;; Serialize MCP tool call request to JSON-RPC 2.0
-(defun serialize-mcp-tool-call (tool-name args-json request-id)
+;; Serialize an MCP 2.x tools/call request to JSON-RPC 2.0.
+(defun serialize-mcp-tool-call (tool-name args-json request-id protocol-version)
   (declare (xargs :guard (and (stringp tool-name)
                               (stringp args-json)
-                              (natp request-id)))
-           (ignore tool-name args-json request-id))
+                              (natp request-id)
+                              (stringp protocol-version)))
+           (ignore tool-name args-json request-id protocol-version))
   (prog2$ (er hard? 'serialize-mcp-tool-call "Raw Lisp definition not installed?")
           "{}"))
 
 (defthm stringp-of-serialize-mcp-tool-call
-  (stringp (serialize-mcp-tool-call tool-name args-json request-id)))
+  (stringp (serialize-mcp-tool-call tool-name args-json request-id protocol-version)))
 
 ;; Parse MCP JSON-RPC response, extract result content or error
 ;; Returns (cons error-or-nil content-string)
@@ -126,39 +128,6 @@
     (make-mcp-result :has-error (if (stringp err) t nil)
                      :error (if (stringp err) err "")
                      :content content)))
-
-;; Serialize MCP initialize request to JSON-RPC 2.0
-(defun serialize-mcp-initialize (request-id)
-  (declare (xargs :guard (natp request-id))
-           (ignore request-id))
-  (prog2$ (er hard? 'serialize-mcp-initialize "Raw Lisp definition not installed?")
-          "{}"))
-
-(defthm stringp-of-serialize-mcp-initialize
-  (stringp (serialize-mcp-initialize request-id)))
-
-;; Serialize the notifications/initialized JSON-RPC notification.
-(defun serialize-mcp-initialized-notification ()
-  (declare (xargs :guard t))
-  (prog2$ (er hard? 'serialize-mcp-initialized-notification
-              "Raw Lisp definition not installed?")
-          "{}"))
-
-(defthm stringp-of-serialize-mcp-initialized-notification
-  (stringp (serialize-mcp-initialized-notification)))
-
-;; Parse MCP session ID from response headers alist
-;; Returns session-id string or nil
-(defun parse-mcp-session-id (headers-alist)
-  (declare (xargs :guard (alistp headers-alist))
-           (ignore headers-alist))
-  (prog2$ (er hard? 'parse-mcp-session-id "Raw Lisp definition not installed?")
-          nil))
-
-(defthm stringp-or-null-of-parse-mcp-session-id
-  (or (null (parse-mcp-session-id headers))
-      (stringp (parse-mcp-session-id headers)))
-  :rule-classes (:rewrite :type-prescription))
 
 ;; Build JSON object from key-value pairs (all string values)
 (defun serialize-string-args (pairs)
@@ -201,84 +170,31 @@
     (mv next state)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; Internal: MCP Transport Connection
-;;
-;; Establishes MCP transport session only (gets Mcp-Session-Id header).
-;; Called by mcp-connect before starting ACL2 session.
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-(defun mcp-transport-connect (endpoint state)
-  "Establish MCP transport session. Returns (mv err transport-session-id state)."
-  (declare (xargs :guard (stringp endpoint)
-                  :stobjs state
-                  :mode :program))
-  (b* (((mv request-id state) (next-mcp-request-id state))
-       (request-json (serialize-mcp-initialize request-id))
-       (headers '(("Content-Type" . "application/json; charset=utf-8")
-                  ("Accept" . "application/json, text/event-stream")))
-       
-       ((mv http-err body status-raw response-headers state)
-        (post-json-with-headers endpoint request-json headers 
-                                *mcp-connect-timeout* *mcp-read-timeout* state))
-       
-       (status (nfix status-raw))
-       
-       ((when http-err)
-        (mv (str::cat "MCP transport HTTP error: " http-err) "" state))
-       
-       ((unless (mcp-http-success-p status))
-        (mv (concatenate 'string "MCP transport HTTP status " 
-                        (coerce (explode-nonnegative-integer status 10 nil) 'string)
-                        ": " body) 
-            "" state))
-       
-       (session-id (parse-mcp-session-id response-headers))
-       
-       ((unless session-id)
-        (mv "MCP transport: no Mcp-Session-Id in response headers" "" state))
-
-       ;; Complete the MCP handshake with the required initialized notification.
-       (notify-json (serialize-mcp-initialized-notification))
-       (notify-headers (list (cons "Content-Type" "application/json; charset=utf-8")
-                             (cons "Accept" "application/json")
-                             (cons "Mcp-Session-Id" session-id)))
-       ((mv notify-err notify-body notify-status-raw state)
-        (post-json endpoint notify-json notify-headers
-                   *mcp-connect-timeout* *mcp-read-timeout* state))
-       (notify-status (nfix notify-status-raw))
-       ((when notify-err)
-        (mv (str::cat "MCP initialized notification error: " notify-err)
-            "" state))
-       ((unless (mcp-http-success-p notify-status))
-        (mv (concatenate 'string "MCP initialized notification HTTP status "
-                        (coerce (explode-nonnegative-integer notify-status 10 nil)
-                                'string)
-                        ": " notify-body)
-            "" state)))
-    
-    (mv nil session-id state)))
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Internal: Raw Tool Call
 ;;
-;; Low-level tool call using transport session ID directly.
-;; Used internally by mcp-connect to start ACL2 session.
+;; Low-level tool call using the stateless MCP 2.x per-request envelope.
+;; Used internally by mcp-connect to start the ACL2 session.
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defun mcp-call-tool-raw (endpoint transport-session-id tool-name args state)
-  "Call MCP tool using raw transport session. Returns (mv err content state)."
+(defun mcp-call-tool-raw (endpoint tool-name args state)
+  "Call MCP tool using the MCP 2.x stateless HTTP protocol.
+   Returns (mv err content state)."
   (declare (xargs :guard (and (stringp endpoint)
-                              (stringp transport-session-id)
                               (stringp tool-name)
                               (alistp args))
                   :stobjs state
                   :mode :program))
   (b* ((args-json (serialize-string-args args))
        ((mv request-id state) (next-mcp-request-id state))
-       (request-json (serialize-mcp-tool-call tool-name args-json request-id))
+       (request-json (serialize-mcp-tool-call tool-name args-json
+                                              request-id
+                                              *mcp-protocol-version*))
+       ;; MCP 2026-07-28 routing headers: method + name are mirrored in HTTP.
        (headers (list (cons "Content-Type" "application/json; charset=utf-8")
-                      (cons "Accept" "application/json")
-                      (cons "Mcp-Session-Id" transport-session-id)))
+                      (cons "Accept" "application/json, text/event-stream")
+                      (cons "mcp-protocol-version" *mcp-protocol-version*)
+                      (cons "mcp-method" "tools/call")
+                      (cons "mcp-name" tool-name)))
        
        ((mv http-err body status-raw state)
         (post-json endpoint request-json headers 
@@ -307,7 +223,7 @@
 ;; Main API: mcp-connect
 ;;
 ;; Creates an MCP connection with:
-;;   1. MCP transport session (for HTTP protocol)
+;;   1. MCP 2.x HTTP endpoint (stateless per-request protocol)
 ;;   2. Persistent ACL2 session (for fast code execution)
 ;;
 ;; The agent just gets an opaque connection object.
@@ -342,34 +258,24 @@
           "")))))
 
 (defun mcp-connect (endpoint state)
-  "Connect to MCP server, establish transport and ACL2 sessions.
+  "Connect to an MCP 2.x server and start an ACL2 session.
    Returns (mv err connection state) where connection is mcp-connection-p."
   (declare (xargs :guard (stringp endpoint)
                   :stobjs state
                   :mode :program))
-  (b* (;; Step 1: Establish MCP transport session
-       ((mv transport-err transport-session-id state)
-        (mcp-transport-connect endpoint state))
-       
-       ((when transport-err)
-        (mv transport-err nil state))
-       
-       ;; Step 2: Start persistent ACL2 session
+  (b* (;; Start a persistent ACL2 session with a stateless MCP 2.x request.
        ((mv acl2-err acl2-response state)
-        (mcp-call-tool-raw endpoint transport-session-id "start_session"
+        (mcp-call-tool-raw endpoint "start_session"
                            (list (cons "name" "mcp-client-session"))
                            state))
-       
+       ((when acl2-err)
+        (mv (str::cat "MCP start_session error: " acl2-err) nil state))
        ;; Parse ACL2 session ID from response without assuming UUID width.
        (acl2-session-id
-        (if acl2-err
-            ""  ; Fall back to one-shot mode if session start fails
-          (extract-session-id-from-response acl2-response)))
-       
+        (extract-session-id-from-response acl2-response))
        ;; Build connection object
        (conn (make-mcp-connection
               :endpoint endpoint
-              :transport-session-id transport-session-id
               :acl2-session-id acl2-session-id)))
     
     (mv nil conn state)))
@@ -386,7 +292,6 @@
                   :stobjs state
                   :mode :program))
   (mcp-call-tool-raw (mcp-connection->endpoint conn)
-                     (mcp-connection->transport-session-id conn)
                      tool-name
                      args
                      state))

@@ -4,8 +4,9 @@
 ;
 ; Prerequisite:
 ;   Set OPENAI_API_KEY in the environment.
-; For ACL2 code execution from this agent, also start mcp-proxy in a separate
-; environment; without it the chat can still run but MCP execution is disabled.
+; For ACL2 code execution from this agent, also start the acl2-mcp HTTP server
+; (acl2-mcp --http-port 8000) in a separate process; without it the chat can
+; still run but MCP execution is disabled.
 ;
 ; Usage:
 ;   cd src

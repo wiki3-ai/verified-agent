@@ -81,9 +81,13 @@ make test
 - `pip install -e 'acl2-mcp[dev]'` builds the bundled parinfer-rust library.
 - VS Code launches it over **stdio** (the `mcp.servers` entry in
   `devcontainer.json`) for the AI assistant to use when working with ACL2.
-- The ACL2-side client book (`src/mcp-client.lisp`) speaks HTTP and would
-  need `mcp-proxy` in front of the stdio server; it is not part of the
-  default dev container setup.
+- The ACL2-side client book (`src/mcp-client.lisp`) uses MCP 2.x Streamable
+  HTTP (`2026-07-28`): stateless per-request POST with the `_meta` envelope
+  and `mcp-protocol-version`/`mcp-method`/`mcp-name` headers, with no
+  initialize handshake or `Mcp-Session-Id`. Start the server's HTTP listener
+  directly with `acl2-mcp --http-port 8000` (default endpoint
+  `http://127.0.0.1:8000/mcp`); no `mcp-proxy` is needed. `mcp-connect`
+  additionally calls the `start_session` tool for a persistent ACL2 session.
 - Tool results set MCP `isError` on failures; `mcp-client-raw.lsp` maps that
   to the ACL2 client's error string.
 

@@ -152,14 +152,19 @@ To prove a theorem:
 MCP JSON-RPC client for ACL2 code execution via the acl2-mcp server.
 
 **Key Functions:**
-- `mcp-connect` — Initialize session, returns `(endpoint . session-id)` pair
+- `mcp-connect` — Connect to an MCP 2.x HTTP endpoint and start a persistent ACL2 session
 - `mcp-acl2-evaluate` — Evaluate ACL2 expression
 - `mcp-acl2-admit` — Test if definition is valid
 - `mcp-acl2-prove` — Attempt theorem proof
 
 **Implementation Notes:**
 - Uses raw Lisp bridge (`mcp-client-raw.lsp`) for JSON serialization
-- Session management via `Mcp-Session-Id` HTTP header
+- MCP 2.x (`2026-07-28`) is stateless per request: each POST carries `_meta`
+  with the protocol version and client capabilities plus
+  `mcp-protocol-version`, `mcp-method`, and `mcp-name` headers; there is no
+  initialize handshake or `Mcp-Session-Id`
+- The persistent ACL2 session ID is kept in the `mcp-connection` and passed as
+  the `session_id` tool argument, separate from the stateless MCP transport
 - **SBCL Inlining Bug:** Must use `(declaim (notinline ...))` for stub functions
   to prevent SBCL from inlining the stub's NIL return into compiled callers
 
@@ -736,8 +741,9 @@ The agent's `execute-allowed` field gates code execution:
 
 For assistant-led ACL2 work, use the stdio MCP server directly with tool names
 such as `evaluate`, `admit`, and `prove`. To exercise the ACL2-hosted runtime,
-start `mcp-proxy` separately and connect with `mcp-connect`; the two clients do
-not share a process or transport session.
+start the server's MCP 2.x HTTP listener separately with
+`acl2-mcp --http-port 8000` and connect with `mcp-connect`; the stdio and HTTP
+listeners are separate processes and do not share ACL2 sessions.
 
 ---
 
@@ -745,10 +751,10 @@ not share a process or transport session.
 
 ### Overview
 
-The ACL2 runtime can call acl2-mcp over Streamable HTTP. This is optional for
-the devcontainer: VS Code itself launches acl2-mcp over stdio for assistant
-use, while an ACL2-hosted agent needs a separate `mcp-proxy` process to expose
-an HTTP endpoint.
+The ACL2 runtime can call acl2-mcp over MCP 2.x Streamable HTTP. This is
+optional for the devcontainer: VS Code itself launches acl2-mcp over stdio for
+assistant use, while an ACL2-hosted agent needs a separate `acl2-mcp
+--http-port 8000` process to expose an HTTP endpoint.
 
 ### Architecture
 
@@ -769,21 +775,31 @@ an HTTP endpoint.
 │  ├── post-json-with-headers - HTTP POST returning headers       │
 │  └── Uses :ttag :http-json for raw Lisp HTTP                    │
 ├─────────────────────────────────────────────────────────────────┤
-│                    mcp-proxy + acl2-mcp                         │
-│  mcp-proxy acl2-mcp --transport streamablehttp --port 8000      │
-│  ├── Wraps acl2-mcp stdio server as HTTP endpoint               │
-│  └── Uses Mcp-Session-Id header for session management          │
+│                    acl2-mcp (--http-port 8000)                  │
+│  ├── Serves MCP 2.x Streamable HTTP at /mcp                     │
+│  ├── Stateless 2026-07-28 per-request protocol                  │
+│  └── ACL2 sessions created by the start_session tool            │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-### MCP Transport Session Protocol
+### MCP 2.x Stateless HTTP Request Protocol
 
-The streamable HTTP transport requires session management:
+The `2026-07-28` protocol is stateless per request:
 
-1. **Initialize**: POST to `/mcp` with `{"method": "initialize", ...}`
-2. **Get Session ID**: Response header `Mcp-Session-Id: <uuid>`
-3. **Subsequent calls**: Include `Mcp-Session-Id` header in all requests
-4. **Tool calls**: POST `{"method": "tools/call", "params": {"name": "evaluate", "arguments": {...}}}`
+1. **No initialize handshake**: do not send `initialize` or wait for a transport session.
+2. **Request envelope**: every POST includes `params._meta` with
+   `io.modelcontextprotocol/protocolVersion` (`"2026-07-28"`) and
+   `io.modelcontextprotocol/clientCapabilities` (`{}`), and may include
+   `io.modelcontextprotocol/clientInfo`.
+3. **Headers**: send `Content-Type: application/json`,
+   `Accept: application/json, text/event-stream`,
+   `mcp-protocol-version: 2026-07-28`, and `mcp-method: tools/call`.
+   For tool calls, also send `mcp-name: <tool-name>`.
+4. **Tool calls**: POST `{"method": "tools/call", "params": {"name": "evaluate", "arguments": {...}}}` to `/mcp`.
+5. **ACL2 session**: `mcp-connect` calls the `start_session` tool and stores
+   the returned ACL2 session ID in the connection; tool calls pass it as the
+   `session_id` argument. This is unrelated to the removed HTTP transport
+   session header.
 
 ### Key Files
 
@@ -791,7 +807,7 @@ The streamable HTTP transport requires session management:
 |------|---------|
 | `http-json.lisp` | HTTP POST with JSON, returns response headers |
 | `http-json-raw.lsp` | Raw Lisp dexador wrapper |
-| `mcp-client.lisp` | MCP JSON-RPC client, session management |
+| `mcp-client.lisp` | MCP 2.x JSON-RPC client, stateless HTTP requests, ACL2 session management |
 | `mcp-client-raw.lsp` | JSON serialization for MCP protocol |
 
 ### Critical Implementation Notes
@@ -802,14 +818,14 @@ When ACL2 compiles a guard-verified function, it bakes in the calls to other fun
 
 ```lisp
 ;; WRONG ORDER - mcp-connect will use logical stubs
-(defun parse-mcp-session-id (headers) 
-  (prog2$ (er hard? ...) nil))  ; Stub
+(defun serialize-mcp-tool-call (tool-name args-json request-id protocol-version)
+  (prog2$ (er hard? ...) "{}"))  ; Stub
 (defun mcp-connect (endpoint state) ...)  ; Compiled with stub
 (include-raw "mcp-client-raw.lsp")  ; Too late!
 
 ;; CORRECT ORDER - mcp-connect uses raw implementations  
-(defun parse-mcp-session-id (headers) 
-  (prog2$ (er hard? ...) nil))  ; Stub
+(defun serialize-mcp-tool-call (tool-name args-json request-id protocol-version)
+  (prog2$ (er hard? ...) "{}"))  ; Stub
 (include-raw "mcp-client-raw.lsp")  ; Replaces stub
 (defun mcp-connect (endpoint state) ...)  ; Compiled with raw
 ```
@@ -822,8 +838,9 @@ Even with correct ordering, SBCL may inline tiny stub functions (e.g., ones that
 
 ```lisp
 ;; In mcp-client-raw.lsp (at the top)
-(declaim (notinline parse-mcp-session-id))
 (declaim (notinline serialize-mcp-tool-call))
+(declaim (notinline serialize-string-args))
+(declaim (notinline parse-mcp-response-raw))
 ;; ... then define the actual implementations
 ```
 
@@ -836,7 +853,7 @@ This ensures SBCL always does a runtime function lookup rather than inlining.
 | Aspect | Certification | Integration Tests |
 |--------|---------------|-------------------|
 | When | `cert.pl mcp-client.lisp` | Separate script, manual REPL |
-| What | Type correctness, guard verification, theorems | Actual HTTP calls to mcp-proxy |
+| What | Type correctness, guard verification, theorems | Actual HTTP calls to acl2-mcp |
 | I/O | None (compile-time only) | Yes (runtime HTTP) |
 | MCP server | Not required | Must be running |
 
@@ -857,7 +874,7 @@ This ensures SBCL always does a runtime function lookup rather than inlining.
 
 ```python
 # Run with: python test_acl2_mcp_client.py
-# Requires: mcp-proxy running on port 8000, mcp-client.lisp certified
+# Requires: acl2-mcp --http-port 8000, mcp-client.lisp certified
 
 def test_mcp_connect():
     """ACL2 mcp-connect establishes session"""
@@ -881,11 +898,10 @@ Each test:
 ### Running Integration Tests
 
 ```bash
-# Terminal 1: Start MCP proxy
-mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
+# Terminal 1: Start the MCP 2.x HTTP server
+acl2-mcp --http-port 8000
 
 # Terminal 2: Run integration tests
-cd experiments/agents
 python test_acl2_mcp_client.py
 
 # Or test from ACL2 REPL (manual)
@@ -894,7 +910,7 @@ python test_acl2_mcp_client.py
   (mcp-connect "http://localhost:8000/mcp" state)
   (if err (cw "Error: ~s0~%" err)
     (b* (((mv e r state) (mcp-acl2-evaluate conn "(+ 1 2)" state)))
-      (cw "Result: ~x0~%" r))))
+      (cw "Result: ~s0~%" r))))
 ```
 
 ---

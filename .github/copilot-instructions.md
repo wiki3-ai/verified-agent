@@ -85,7 +85,7 @@ verified-agent/
 
 - ACL2 proves properties of pure state transitions and their predicates.
 - `chat-lib.lisp` parses fenced code from provider text, runs `prepare-react-step`, and dispatches ACL2-MCP only when preparation returns no agent error.
-- `mcp-client.lisp` uses HTTP; VS Code separately launches acl2-mcp over stdio for the assistant. The ACL2 agent needs `mcp-proxy` only when code execution is enabled.
+- `mcp-client.lisp` uses MCP 2.x Streamable HTTP (`2026-07-28`, stateless per-request envelope, no `Mcp-Session-Id`); VS Code separately launches acl2-mcp over stdio for the assistant, and the ACL2 agent needs `acl2-mcp --http-port 8000` only when code execution is enabled.
 - Provider parsing, HTTP/MCP behavior, full loop composition, and estimated tool costs are outside the ACL2 proofs. LLM token usage is not charged to `token-budget` yet.
 
 ## Design Principles
@@ -239,11 +239,18 @@ acl2-mcp-install
 cd acl2-mcp && python -m pytest
 ```
 
-The MCP server is used over **stdio**: VS Code launches it automatically via
-the `mcp.servers` entry in `.devcontainer/devcontainer.json`, so you can call
-its tools directly when working with ACL2. The ACL2-side `mcp-client.lisp`
-book (for ACL2 code calling MCP itself) speaks HTTP and would need `mcp-proxy`
-in front of the stdio server; it is not part of the default dev container.
+The MCP server is used over **stdio** by default: VS Code launches it
+automatically via the `mcp.servers` entry in `.devcontainer/devcontainer.json`,
+so you can call its tools directly when working with ACL2. The ACL2-side
+`mcp-client.lisp` book (for ACL2 code calling MCP itself) speaks MCP 2.x
+Streamable HTTP (`2026-07-28`, stateless per-request, no `Mcp-Session-Id`).
+Start the HTTP listener directly when needed:
+
+```bash
+acl2-mcp --http-port 8000    # serves http://127.0.0.1:8000/mcp
+```
+
+No `mcp-proxy` wrapper is required.
 
 ```lisp
 ;; In ACL2, use MCP functions

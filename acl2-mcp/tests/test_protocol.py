@@ -6,7 +6,10 @@ handshake, and that tool errors surface as tool results.
 """
 
 import os
+import socket
+import subprocess
 import sys
+import time
 
 import pytest
 
@@ -19,6 +22,23 @@ def _server_params() -> StdioServerParameters:
         args=["-m", "acl2_mcp.server"],
         env={**os.environ},
     )
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _wait_for_port(port: int, timeout: float = 20.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError(f"HTTP MCP server did not listen on port {port}")
 
 
 @pytest.mark.asyncio
@@ -35,6 +55,28 @@ async def test_connects_in_modern_era_and_lists_tools() -> None:
         assert "prove" in names
         assert "parinfer" in names
         assert "export_session_code" in names
+
+
+@pytest.mark.asyncio
+async def test_streamable_http_serves_modern_era_tools() -> None:
+    """The built-in HTTP listener serves the 2026-07-28 protocol directly."""
+    port = _free_port()
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "acl2_mcp.server", "--http-port", str(port)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env={**os.environ},
+    )
+    try:
+        _wait_for_port(port)
+        async with Client(f"http://127.0.0.1:{port}/mcp", mode="auto") as client:
+            assert client.protocol_version == "2026-07-28"
+            result = await client.list_tools()
+            assert len(result.tools) == 19
+            assert "evaluate" in {tool.name for tool in result.tools}
+    finally:
+        proc.terminate()
+        proc.wait(timeout=20)
 
 
 @pytest.mark.asyncio

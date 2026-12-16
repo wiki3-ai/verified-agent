@@ -20,10 +20,7 @@
 ;; This must be done BEFORE any functions that call these are compiled
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(declaim (notinline parse-mcp-session-id))
 (declaim (notinline serialize-mcp-tool-call))
-(declaim (notinline serialize-mcp-initialize))
-(declaim (notinline serialize-mcp-initialized-notification))
 (declaim (notinline serialize-string-args))
 (declaim (notinline parse-mcp-response-raw))
 
@@ -54,52 +51,18 @@
 ;; Build JSON-RPC 2.0 request for MCP tools/call method
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defun serialize-mcp-tool-call (tool-name args-json request-id)
-  "Serialize MCP tool call to JSON-RPC 2.0 format."
-  (if (not (and (stringp tool-name) (stringp args-json) (natp request-id)))
+(defun serialize-mcp-tool-call (tool-name args-json request-id protocol-version)
+  "Serialize an MCP 2.x tools/call request to JSON-RPC 2.0 format."
+  (if (not (and (stringp tool-name) (stringp args-json)
+                (natp request-id) (stringp protocol-version)))
       "{}"
-    ;; Build JSON-RPC request manually to avoid dependency on cl-json for encoding
-    ;; Format: {"jsonrpc":"2.0","method":"tools/call","params":{"name":"...","arguments":{...}},"id":N}
-    (format nil "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"~a\",\"arguments\":~a},\"id\":~d}"
+    ;; MCP 2026-07-28 uses a per-request _meta envelope instead of an
+    ;; initialize handshake or a transport session.
+    (format nil "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"~a\",\"io.modelcontextprotocol/clientInfo\":{\"name\":\"acl2-mcp-client\",\"version\":\"2.0\"},\"io.modelcontextprotocol/clientCapabilities\":{}},\"name\":\"~a\",\"arguments\":~a},\"id\":~d}"
+            (mcp-escape-json-string protocol-version)
             (mcp-escape-json-string tool-name)
             args-json  ; Already JSON object string
             request-id)))
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; serialize-mcp-initialize implementation
-;;
-;; Build JSON-RPC 2.0 request for MCP initialize method
-;; This is the first call to establish an MCP transport session
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-(defun serialize-mcp-initialize (request-id)
-  "Serialize MCP initialize request to JSON-RPC 2.0 format."
-  (if (not (natp request-id))
-      "{}"
-    ;; Format: {"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"acl2-mcp-client","version":"1.0"}},"id":N}
-    (format nil "{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"acl2-mcp-client\",\"version\":\"1.0\"}},\"id\":~d}"
-            request-id)))
-
-(defun serialize-mcp-initialized-notification ()
-  "Serialize the MCP notifications/initialized notification."
-  "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; parse-mcp-session-id implementation
-;;
-;; Extract Mcp-Session-Id from response headers alist
-;; Headers come in as ((key . value) ...) with lowercase keys
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-(defun parse-mcp-session-id (headers-alist)
-  "Extract mcp-session-id from response headers alist.
-   Returns session-id string or nil if not found."
-  (if (not (listp headers-alist))
-      nil
-    (let ((entry (assoc "mcp-session-id" headers-alist :test #'equal)))
-      (if (and entry (stringp (cdr entry)))
-          (cdr entry)
-        nil))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; serialize-string-args implementation
