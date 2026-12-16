@@ -102,6 +102,28 @@ Be concise. Show your reasoning.")
    :model model
    :org-id ""))
 
+;; Unsloth Desktop runs on the host and exposes an OpenAI-compatible API.
+;; The API key is never stored in this repo; chat-unsloth.lisp reads it from
+;; the UNSLOTH_API_KEY environment variable.
+(defconst *unsloth-endpoint*
+  "http://host.docker.internal:8888/v1/chat/completions")
+
+(defconst *unsloth-models-endpoint*
+  "http://host.docker.internal:8888/v1/models")
+
+;; Create Unsloth Desktop provider config
+(defun make-unsloth-provider-config (api-key model)
+  "Create Unsloth Desktop provider configuration.
+   API-KEY: Unsloth API key (read from UNSLOTH_API_KEY)
+   MODEL: Model identifier loaded in Unsloth Desktop"
+  (declare (xargs :guard (and (stringp api-key) (stringp model))))
+  (make-llm-provider-config
+   :provider (llm-provider-custom)
+   :endpoint *unsloth-endpoint*
+   :api-key api-key
+   :model model
+   :org-id ""))
+
 ;;;============================================================================
 ;;; Display Helpers
 ;;;============================================================================

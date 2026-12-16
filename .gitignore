@@ -30,6 +30,11 @@ venv/
 ENV/
 env/
 
+# Local secrets: never commit API keys
+.env
+.env.*
+!.env.example
+
 # ACL2 certification artifacts
 *.cert
 *.cert.out

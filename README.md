@@ -132,7 +132,33 @@ Set `ACL2` and `ACL2_SYSTEM_BOOKS` if they are not already in the environment.
 > .venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
 > ```
 
-### 4. Run Interactive Demo (requires LM Studio)
+### 4. Run Interactive Demo (Unsloth Desktop on the host)
+
+Unsloth Desktop runs on the host and exposes an OpenAI-compatible API at
+`http://host.docker.internal:8888/v1`. Export the API key on the **host**
+(never in the repo):
+
+```bash
+export UNSLOTH_API_KEY="..."       # e.g. in ~/.zshrc / ~/.bashrc on the host
+export UNSLOTH_MODEL="model-id"    # optional; list ids with unsloth-list-models
+```
+
+`.devcontainer/devcontainer.json` forwards these into the container with
+`${localEnv:UNSLOTH_API_KEY}` / `${localEnv:UNSLOTH_MODEL}` — only the
+variable names are in the repo, and `.env`/`.env.*` are gitignored. Then in
+ACL2:
+
+```lisp
+(ld "chat-unsloth.lisp")
+(unsloth-list-models state)   ; verify connectivity and list model ids
+(chat-unsloth state)
+```
+
+Note: the interactive loop tries to connect to `acl2-mcp` over HTTP at
+`http://localhost:8000/mcp` for code execution; if `mcp-proxy` is not
+running it continues without code execution (see the note in step 3).
+
+### 4a. Alternative: LM Studio
 
 Start LM Studio with a model loaded, then in ACL2:
 
@@ -201,6 +227,7 @@ verified-agent/
 │   ├── agent-runner.lisp       # Runtime driver for code execution
 │   ├── parinfer-fixer.lisp     # Fix unbalanced parens in LLM output
 │   ├── chat-demo.lisp          # Interactive demo (local LLM)
+│   ├── chat-unsloth.lisp       # Interactive demo (Unsloth Desktop)
 │   ├── chat-openai.lisp        # Interactive demo (OpenAI cloud)
 │   └── Verified_Agent_Spec.md  # Full specification
 ├── acl2-mcp/                   # Python MCP server (updated upstream)
@@ -277,6 +304,7 @@ The agent supports both local and cloud LLM providers:
 
 | Provider | Description | Setup |
 |----------|-------------|-------|
+| Unsloth Desktop | OpenAI-compatible server on the host (`:8888`) | Load a model in Unsloth Desktop; export `UNSLOTH_API_KEY` on the host |
 | Local (LM Studio) | Run models locally on your machine | Install LM Studio, load a model |
 | OpenAI | Cloud-hosted GPT-4, GPT-3.5, etc. | Get API key from OpenAI |
 | Custom | Any OpenAI-compatible API | Provide endpoint URL |
@@ -284,6 +312,9 @@ The agent supports both local and cloud LLM providers:
 **Provider Configuration:**
 
 ```lisp
+;; Unsloth Desktop (host service; key comes from UNSLOTH_API_KEY)
+(make-unsloth-provider-config "api-key-from-env" "model-name")
+
 ;; Local LM Studio (default)
 (make-local-provider-config "model-name")
 

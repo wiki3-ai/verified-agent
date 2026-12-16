@@ -21,7 +21,9 @@
     },
     "remoteEnv": {
         "VIRTUAL_ENV": "${containerWorkspaceFolder}/.venv",
-        "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:HOME}/.cargo/bin:${containerEnv:PATH}"
+        "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:HOME}/.cargo/bin:${containerEnv:PATH}",
+        "UNSLOTH_API_KEY": "${localEnv:UNSLOTH_API_KEY}",
+        "UNSLOTH_MODEL": "${localEnv:UNSLOTH_MODEL}"
     },
     "postCreateCommand": ".devcontainer/post-create.sh ${containerWorkspaceFolder}",
     "postStartCommand": "grep -q 'source.*\\.venv/bin/activate' ~/.bashrc || echo 'source ${containerWorkspaceFolder}/.venv/bin/activate' >> ~/.bashrc",

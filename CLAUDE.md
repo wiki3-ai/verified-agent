@@ -16,6 +16,12 @@ This is the ACL2 Verified Agent project - a formally verified ReAct agent in ACL
 # Certify the main book
 cd src && cert.pl verified-agent.lisp
 
+# Run interactive demo (Unsloth Desktop on the host; key from UNSLOTH_API_KEY)
+acl2
+(ld "chat-unsloth.lisp")
+(unsloth-list-models state)
+(chat-unsloth state)
+
 # Run interactive demo (requires LM Studio)
 acl2
 (ld "chat-demo.lisp")
@@ -38,6 +44,9 @@ make test
 
 ### LLM Provider Configuration
 ```lisp
+;; Unsloth Desktop on host (API key read from UNSLOTH_API_KEY, never in repo)
+(make-unsloth-provider-config "api-key" "model-name")
+
 ;; Local (LM Studio)
 (make-local-provider-config "model-name")
 
