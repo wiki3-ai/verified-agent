@@ -54,7 +54,7 @@ async def test_list_tools_returns_ten() -> None:
 async def test_tools_all_readonly() -> None:
     tools = await list_tools()
     for t in tools:
-        assert t.annotations.readOnlyHint is True, f"{t.name} not readonly"
+        assert t.annotations.read_only_hint is True, f"{t.name} not readonly"
 
 
 # ── kg_stats ──────────────────────────────────────────────────────────

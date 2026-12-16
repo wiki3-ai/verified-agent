@@ -153,30 +153,52 @@ pip install -e 'acl2-kg-mcp[dev]' langchain-ollama
 
 The KG data is **not** in this repo. It lives in the Weaviate data volume
 (`weaviate_data`, ~14.5k notebooks / 507k cells / 403k symbols / 15k
-summaries / 14k paper chunks) created by the `wiki3-kg` Weaviate container.
-Run Weaviate on the host (Docker Desktop) so the container can reach it at
-`host.docker.internal:8080` (HTTP) and `:50051` (gRPC). If the volume still
-exists on the machine that ran the ingestion (for example a Mac Studio),
-export and restore it:
+summaries / 14k paper chunks / 210k ACL2 docs) created by the `wiki3-kg`
+Weaviate container. Run Weaviate on the host (Docker Desktop) so the
+container can reach it at `host.docker.internal:8080` (HTTP) and `:50051`
+(gRPC). If the volume still exists on the machine that ran the ingestion
+(for example a Mac Studio), export and restore it:
 
 ```bash
 # On the machine that already has the volume:
-docker run --rm -v weaviate_data:/data -v "$PWD":/backup alpine \
+docker run --rm -v weaviate_data:/data -v "$PWD":/backup alpine:3 \
     tar czf /backup/weaviate_data.tar.gz -C /data .
 
-# On this machine:
+# On this machine: inspect the archive first. If every entry is under one
+# top-level directory, add --strip-components=1 to the tar extraction below.
+tar -tzf /path/to/weaviate-backup-20260303-full.tar.gz | head
+
 docker volume create weaviate_data
-docker run --rm -v weaviate_data:/data -v "$PWD":/backup alpine \
-    sh -c 'tar xzf /backup/weaviate_data.tar.gz -C /data'
+docker run --rm \
+    -v weaviate_data:/var/lib/weaviate \
+    -v /path/to/backup-dir:/backup:ro \
+    alpine:3 sh -c '
+        tar -xzf /backup/weaviate-backup-20260303-full.tar.gz \
+            -C /var/lib/weaviate --strip-components=1
+        # macOS tar archives include AppleDouble resource-fork files (._*),
+        # which Weaviate mistakes for LSM segment files; remove them.
+        find /var/lib/weaviate -type f \( -name "._*" -o -name ".DS_Store" \) -delete
+    '
 ```
 
-Start Weaviate with the same settings as upstream
-`context/wiki3-kg/Dockerfile`:
+The backup's single-node Raft state carries the original node ID
+(`8279c03a47cc` for the 2026-03-03 backup). Start Weaviate with that same
+`CLUSTER_HOSTNAME` so restored shards are assigned to this node; enable
+one-node recovery so a changed Docker IP can heal automatically. Use
+`RAFT_FORCE_ONE_NODE_RECOVERY=true` for the first start if the node ID
+changed, then omit it on subsequent starts:
 
 ```bash
+BACKUP_NODE_ID=8279c03a47cc   # original node ID from the backup's Raft state
+
+docker rm -f weaviate_local 2>/dev/null || true
 docker run -d --name weaviate_local \
+    --hostname "$BACKUP_NODE_ID" \
     -p 8080:8080 -p 50051:50051 \
-    --mount type=volume,src=weaviate_data,dst=/var/lib/weaviate \
+    -v weaviate_data:/var/lib/weaviate \
+    -e CLUSTER_HOSTNAME="$BACKUP_NODE_ID" \
+    -e RAFT_ENABLE_ONE_NODE_RECOVERY=true \
+    -e RAFT_FORCE_ONE_NODE_RECOVERY=true \
     -e AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true \
     -e QUERY_DEFAULTS_LIMIT=25 \
     -e PERSISTENCE_DATA_PATH=/var/lib/weaviate \
@@ -185,10 +207,25 @@ docker run -d --name weaviate_local \
     cr.weaviate.io/semitechnologies/weaviate:latest
 ```
 
+Verify shards are `READY` and objects are present:
+
+```bash
+curl -s http://localhost:8080/v1/schema/ACL2Notebook/shards
+curl -s 'http://localhost:8080/v1/objects?class=ACL2Notebook&limit=1' | head -c 500
+```
+
 `DoclingPapers` semantic search and Weaviate's `text2vec-ollama` module also
 need Ollama on the host at `host.docker.internal:11434` with the
-`nomic-embed-text` model (`ollama pull nomic-embed-text`). Without Ollama,
-keyword search still works but semantic search falls back or fails.
+`nomic-embed-text:latest` model:
+
+```bash
+ollama pull nomic-embed-text
+```
+
+Without Ollama, keyword search still works but semantic search falls back or
+fails. With the restored 2026-03-03 KG, `kg_stats` should show roughly:
+`ACL2Notebook` 14.5k, `ACL2Cell` 507.6k, `ACL2Symbol` 403k,
+`ACL2Summary` 901.9k, `ACL2Docs` 210.9k, `DoclingPapers` 14.1k.
 
 Check connectivity from the dev container:
 
