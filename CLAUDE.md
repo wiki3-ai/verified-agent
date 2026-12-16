@@ -34,10 +34,6 @@ make test-parinfer
 make install-deps
 make install-mcp-kernel
 make test
-
-# Start the MCP server over HTTP for the ACL2 mcp-client book
-# (auto-started on container start by devcontainer postStartCommand; this is idempotent)
-.devcontainer/start-mcp-proxy.sh
 ```
 
 ### LLM Provider Configuration
@@ -66,6 +62,11 @@ make test
 - Runs ACL2 through the ACL2 Jupyter kernel (`acl2_mcp/kernel_backend.py`);
   run `acl2-mcp-install` once to provision the `acl2`/`acl2-sbcl` kernelspec.
 - `pip install -e 'acl2-mcp[dev]'` builds the bundled parinfer-rust library.
+- VS Code launches it over **stdio** (the `mcp.servers` entry in
+  `devcontainer.json`) for the AI assistant to use when working with ACL2.
+- The ACL2-side client book (`src/mcp-client.lisp`) speaks HTTP and would
+  need `mcp-proxy` in front of the stdio server; it is not part of the
+  default dev container setup.
 - Tool results set MCP `isError` on failures; `mcp-client-raw.lsp` maps that
   to the ACL2 client's error string.
 

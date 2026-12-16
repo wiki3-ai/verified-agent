@@ -125,13 +125,6 @@ install-deps:
 install-mcp-kernel:
 	acl2-mcp-install
 
-# Install mcp-proxy in its own venv: mcp-proxy pins mcp<2 while acl2-mcp
-# needs mcp>=2.3, so the two packages cannot share a virtualenv
-install-mcp-proxy:
-	python3 -m venv .venv-mcp-proxy
-	.venv-mcp-proxy/bin/pip install --quiet --upgrade pip
-	.venv-mcp-proxy/bin/pip install --quiet mcp-proxy
-
 # =============================================================================
 # ACL2 Bridge SBCL Port (from PR #1882)
 # =============================================================================

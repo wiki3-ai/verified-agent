@@ -227,11 +227,13 @@ acl2-mcp-install
 
 # Run the MCP server test suite
 cd acl2-mcp && python -m pytest
-
-# HTTP endpoint for the ACL2 client (auto-started on container start by
-# devcontainer postStartCommand; idempotent)
-.devcontainer/start-mcp-proxy.sh
 ```
+
+The MCP server is used over **stdio**: VS Code launches it automatically via
+the `mcp.servers` entry in `.devcontainer/devcontainer.json`, so you can call
+its tools directly when working with ACL2. The ACL2-side `mcp-client.lisp`
+book (for ACL2 code calling MCP itself) speaks HTTP and would need `mcp-proxy`
+in front of the stdio server; it is not part of the default dev container.
 
 ```lisp
 ;; In ACL2, use MCP functions

@@ -49,19 +49,6 @@ else
     echo "✓ parinfer-rust installed"
 fi
 
-# --- mcp-proxy (separate venv) ---
-# acl2-mcp needs mcp>=2.3, while mcp-proxy pins mcp<2, so the proxy lives in
-# its own virtualenv. It only speaks stdio to `acl2-mcp` (found on PATH), so
-# the two environments do not need to share packages.
-echo ""
-echo "Setting up mcp-proxy..."
-if [ ! -d "${WORKSPACE_FOLDER}/.venv-mcp-proxy" ]; then
-    python3 -m venv "${WORKSPACE_FOLDER}/.venv-mcp-proxy"
-fi
-"${WORKSPACE_FOLDER}/.venv-mcp-proxy/bin/pip" install --quiet --upgrade pip
-"${WORKSPACE_FOLDER}/.venv-mcp-proxy/bin/pip" install --quiet mcp-proxy
-echo "✓ mcp-proxy installed in ${WORKSPACE_FOLDER}/.venv-mcp-proxy"
-
 # --- ACL2 Jupyter kernelspec for acl2-mcp ---
 # The MCP server drives ACL2 through the ACL2 Jupyter kernel. Provision the
 # kernelspec (and confirm the bundled parinfer library is present) once.

@@ -21,10 +21,10 @@
     },
     "remoteEnv": {
         "VIRTUAL_ENV": "${containerWorkspaceFolder}/.venv",
-        "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerWorkspaceFolder}/.venv-mcp-proxy/bin:${containerEnv:HOME}/.cargo/bin:${containerEnv:PATH}"
+        "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:HOME}/.cargo/bin:${containerEnv:PATH}"
     },
     "postCreateCommand": ".devcontainer/post-create.sh ${containerWorkspaceFolder}",
-    "postStartCommand": "grep -q 'source.*\\.venv/bin/activate' ~/.bashrc || echo 'source ${containerWorkspaceFolder}/.venv/bin/activate' >> ~/.bashrc; .devcontainer/start-mcp-proxy.sh ${containerWorkspaceFolder}",
+    "postStartCommand": "grep -q 'source.*\\.venv/bin/activate' ~/.bashrc || echo 'source ${containerWorkspaceFolder}/.venv/bin/activate' >> ~/.bashrc",
     "customizations": {
         "vscode": {
             "extensions": [
