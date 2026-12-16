@@ -41,20 +41,8 @@
 (defconst *openai-endpoint*
   "https://api.openai.com/v1/chat/completions")
 
-(defconst *openai-models-endpoint*
-  "https://api.openai.com/v1/models")
-
 (defconst *llm-connect-timeout* 30)   ; seconds
 (defconst *llm-read-timeout* 120)     ; seconds (higher for slow local models)
-
-;; Default provider configs (for convenience)
-(defconst *local-provider-config*
-  (make-llm-provider-config
-   :provider (llm-provider-local)
-   :endpoint *lm-studio-endpoint*
-   :api-key ""
-   :model ""
-   :org-id ""))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; JSON Serialization Helpers
@@ -170,35 +158,8 @@
 (defthm stringp-of-normalize-unicode-string
   (stringp (normalize-unicode-string s)))
 
-;; Helper: check if all characters in list have char-code <= 255
-(defun acl2-safe-chars-p (chars)
-  "Check if all characters in list have char-code <= 255."
-  (declare (xargs :guard (character-listp chars)))
-  (if (endp chars)
-      t
-    (and (< (char-code (car chars)) 256)
-         (acl2-safe-chars-p (cdr chars)))))
-
-(defthm booleanp-of-acl2-safe-chars-p
-  (booleanp (acl2-safe-chars-p chars))
-  :rule-classes :type-prescription)
-
-;; Key property: normalized strings are ACL2-safe (all char-codes <= 255)
-;; This is the critical invariant that allows LLM responses to be used in ACL2
-(defun acl2-safe-string-p (s)
-  "A string is ACL2-safe if all its characters have char-code <= 255."
-  (declare (xargs :guard (stringp s)))
-  (if (not (stringp s))
-      nil
-    (acl2-safe-chars-p (coerce s 'list))))
-
-(defthm booleanp-of-acl2-safe-string-p
-  (booleanp (acl2-safe-string-p s))
-  :rule-classes :type-prescription)
-
-;; Note: The theorem that normalize-unicode-string produces ACL2-safe strings
-;; cannot be proven in ACL2's logic because ACL2 cannot represent strings with
-;; char-code > 255. The property holds by construction in raw Lisp.
+;; Note: normalized strings are ACL2-safe by construction in raw Lisp, but
+;; ACL2's logic cannot represent strings with char-code > 255 to prove it.
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Main API

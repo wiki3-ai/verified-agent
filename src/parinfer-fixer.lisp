@@ -176,16 +176,6 @@
           (mv nil err code state)
         (mv t nil fixed state)))))
 
-;; Fix code and report what changed
-;; Returns (mv report fixed-code state)
-(defun fix-lisp-code-with-report (code state)
-  (declare (xargs :mode :program :stobjs state))
-  (b* (((mv was-fixed err fixed state) (check-and-fix-lisp-code code state)))
-    (cond
-      (err (mv (concatenate 'string "[Parinfer Error] " err) code state))
-      (was-fixed (mv "[Parinfer] Fixed unbalanced parentheses" fixed state))
-      (t (mv nil code state)))))
-
 ;;;============================================================================
 ;;; Test Utilities
 ;;;============================================================================
@@ -200,17 +190,3 @@
                   (mv nil '(value-triple :error) state))
         (prog2$ (cw "Result:~%~s0~%" result)
                 (mv nil '(value-triple :ok) state))))))
-
-;; Example test cases showing common LLM errors
-(defconst *test-cases*
-  '(;; Missing closing parens
-    "(defun foo (x)\n  (+ x 1"
-    ;; Extra closing paren
-    "(defun bar (x)\n  (+ x 1)))"
-    ;; Correct code (should be unchanged)
-    "(defun baz (x)\n  (+ x 1))"
-    ;; Nested with wrong closing
-    "(let ((a 1)\n      (b 2))\n  (+ a b"
-    ;; Multiple forms
-    "(defun f1 (x) x)\n(defun f2 (y) y"
-    ))

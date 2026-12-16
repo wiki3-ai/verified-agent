@@ -242,88 +242,20 @@
     (messages-fit-p current-msgs max-ctx)))
 
 ;; ------------------------------
-;; Conversation Preservation Lemmas
-;; Adding messages only changes :messages, preserving other state
+;; Conversation Preservation
+;; Adding messages only changes :messages, preserving control state.
 ;; ------------------------------
 
-;; Helper to prove that conversation functions preserve must-respond-p fields
-(defthm add-assistant-msg-preserves-done
-  (equal (agent-state->done (add-assistant-msg content st))
-         (agent-state->done st))
-  :hints (("Goal" :in-theory (enable add-assistant-msg))))
-
-(defthm add-assistant-msg-preserves-error-state
-  (equal (agent-state->error-state (add-assistant-msg content st))
-         (agent-state->error-state st))
-  :hints (("Goal" :in-theory (enable add-assistant-msg))))
-
-(defthm add-assistant-msg-preserves-step-counter
-  (equal (agent-state->step-counter (add-assistant-msg content st))
-         (agent-state->step-counter st))
-  :hints (("Goal" :in-theory (enable add-assistant-msg))))
-
-(defthm add-assistant-msg-preserves-max-steps
-  (equal (agent-state->max-steps (add-assistant-msg content st))
-         (agent-state->max-steps st))
-  :hints (("Goal" :in-theory (enable add-assistant-msg))))
-
-(defthm add-assistant-msg-preserves-token-budget
-  (equal (agent-state->token-budget (add-assistant-msg content st))
-         (agent-state->token-budget st))
-  :hints (("Goal" :in-theory (enable add-assistant-msg))))
-
-(defthm add-assistant-msg-preserves-time-budget
-  (equal (agent-state->time-budget (add-assistant-msg content st))
-         (agent-state->time-budget st))
-  :hints (("Goal" :in-theory (enable add-assistant-msg))))
-
-;; Derived theorem: add-assistant-msg preserves has-error-p
-(defthm add-assistant-msg-preserves-has-error-p
-  (equal (has-error-p (add-assistant-msg content st))
-         (has-error-p st))
-  :hints (("Goal" :in-theory (enable has-error-p))))
-
-;; Key theorem: add-assistant-msg preserves must-respond-p
 (defthm add-assistant-msg-preserves-must-respond-p
   (equal (must-respond-p (add-assistant-msg content st))
          (must-respond-p st))
-  :hints (("Goal" :in-theory (enable must-respond-p))))
-
-;; Same lemmas for add-tool-result
-(defthm add-tool-result-preserves-done
-  (equal (agent-state->done (add-tool-result content st))
-         (agent-state->done st))
-  :hints (("Goal" :in-theory (enable add-tool-result))))
-
-(defthm add-tool-result-preserves-error-state
-  (equal (agent-state->error-state (add-tool-result content st))
-         (agent-state->error-state st))
-  :hints (("Goal" :in-theory (enable add-tool-result))))
-
-(defthm add-tool-result-preserves-step-counter
-  (equal (agent-state->step-counter (add-tool-result content st))
-         (agent-state->step-counter st))
-  :hints (("Goal" :in-theory (enable add-tool-result))))
-
-(defthm add-tool-result-preserves-max-steps
-  (equal (agent-state->max-steps (add-tool-result content st))
-         (agent-state->max-steps st))
-  :hints (("Goal" :in-theory (enable add-tool-result))))
-
-(defthm add-tool-result-preserves-token-budget
-  (equal (agent-state->token-budget (add-tool-result content st))
-         (agent-state->token-budget st))
-  :hints (("Goal" :in-theory (enable add-tool-result))))
-
-(defthm add-tool-result-preserves-time-budget
-  (equal (agent-state->time-budget (add-tool-result content st))
-         (agent-state->time-budget st))
-  :hints (("Goal" :in-theory (enable add-tool-result))))
+  :hints (("Goal" :in-theory (enable add-assistant-msg must-respond-p
+                                      has-error-p))))
 
 (defthm add-tool-result-preserves-has-error-p
   (equal (has-error-p (add-tool-result content st))
          (has-error-p st))
-  :hints (("Goal" :in-theory (enable has-error-p))))
+  :hints (("Goal" :in-theory (enable add-tool-result has-error-p))))
 
 ;;;============================================================================
 ;;; Part 9: ReAct Step Function
@@ -407,7 +339,8 @@
                    (prepare-react-step action tool assistant-msg st))
                   (1+ (agent-state->step-counter st))))
   :hints (("Goal" :in-theory (enable prepare-react-step
-                                      react-step-step-counter))))
+                                      react-step-step-counter
+                                      add-assistant-msg))))
 
 (defthm prepare-react-step-max-steps
   (implies (and (agent-action-p action)
@@ -420,7 +353,8 @@
   :hints (("Goal" :in-theory (enable prepare-react-step react-step
                                       increment-step deduct-tool-cost
                                       set-error mark-done
-                                      update-satisfaction))))
+                                      update-satisfaction
+                                      add-assistant-msg))))
 
 ;; Exact error behavior for a tool-call preflight.
 (defthm prepare-react-step-tool-call-has-error-iff
@@ -487,7 +421,7 @@
            (equal (agent-state->done
                    (complete-react-step action tool-result st))
                   (agent-state->done st)))
-  :hints (("Goal" :in-theory (enable complete-react-step))))
+  :hints (("Goal" :in-theory (enable complete-react-step add-tool-result))))
 
 (defthm complete-react-step-preserves-error-state
   (implies (and (agent-action-p action)
@@ -496,7 +430,7 @@
            (equal (agent-state->error-state
                    (complete-react-step action tool-result st))
                   (agent-state->error-state st)))
-  :hints (("Goal" :in-theory (enable complete-react-step))))
+  :hints (("Goal" :in-theory (enable complete-react-step add-tool-result))))
 
 (defthm complete-react-step-preserves-step-counter
   (implies (and (agent-action-p action)
@@ -505,7 +439,7 @@
            (equal (agent-state->step-counter
                    (complete-react-step action tool-result st))
                   (agent-state->step-counter st)))
-  :hints (("Goal" :in-theory (enable complete-react-step))))
+  :hints (("Goal" :in-theory (enable complete-react-step add-tool-result))))
 
 ;; Convenience transition for pure callers that already have a tool result.
 (define react-step-with-conversation ((action agent-action-p)
@@ -617,16 +551,7 @@
            (must-respond-p st))
   :hints (("Goal" :in-theory (enable must-respond-p))))
 
-;; Theorem: agent state partitions into continue/respond/satisfied
-(defthm continue-respond-partition
-  (implies (agent-state-p st)
-           (or (must-respond-p st)
-               (should-continue-p st)
-               (>= (agent-state->satisfaction st) *satisfaction-threshold*)))
-  :hints (("Goal" :in-theory (enable must-respond-p should-continue-p)))
-  :rule-classes nil)
-
-;; Strengthened form: exactly one of respond, continue, or satisfied applies.
+;; Exactly one of respond, continue, or satisfied applies.
 (defthm continue-respond-partition-exclusive
   (implies (agent-state-p st)
            (let ((respond (must-respond-p st))
@@ -680,62 +605,3 @@
            (< (remaining-steps (increment-step st))
               (remaining-steps st)))
   :hints (("Goal" :in-theory (enable remaining-steps increment-step))))
-
-;;;============================================================================
-;;; Part 11: State Preservation Theorems
-;;;============================================================================
-
-;; All state transitions preserve agent-state-p (auto-proved by FTY)
-;; Explicitly stated for documentation:
-
-(defthm deduct-preserves-agent-state
-  (implies (and (tool-spec-p tool) (agent-state-p st))
-           (agent-state-p (deduct-tool-cost tool st))))
-
-(defthm increment-preserves-agent-state
-  (implies (agent-state-p st)
-           (agent-state-p (increment-step st))))
-
-(defthm update-satisfaction-preserves-agent-state
-  (implies (and (natp new-sat) (agent-state-p st))
-           (agent-state-p (update-satisfaction new-sat st))))
-
-(defthm mark-done-preserves-agent-state
-  (implies (agent-state-p st)
-           (agent-state-p (mark-done st))))
-
-(defthm set-error-preserves-agent-state
-  (implies (and (error-kind-p err) (agent-state-p st))
-           (agent-state-p (set-error err st))))
-
-(defthm react-step-preserves-agent-state
-  (implies (and (agent-action-p action)
-                (tool-spec-p tool)
-                (agent-state-p st))
-           (agent-state-p (react-step action tool st))))
-;; Conversation state transition preservations
-
-(defthm init-agent-conversation-preserves-agent-state
-  (implies (and (stringp system-prompt) (agent-state-p st))
-           (agent-state-p (init-agent-conversation system-prompt st))))
-
-(defthm add-user-msg-preserves-agent-state
-  (implies (and (stringp content) (agent-state-p st))
-           (agent-state-p (add-user-msg content st))))
-
-(defthm add-assistant-msg-preserves-agent-state
-  (implies (and (stringp content) (agent-state-p st))
-           (agent-state-p (add-assistant-msg content st))))
-
-(defthm add-tool-result-preserves-agent-state
-  (implies (and (stringp content) (agent-state-p st))
-           (agent-state-p (add-tool-result content st))))
-
-(defthm react-step-with-conversation-preserves-agent-state
-  (implies (and (agent-action-p action)
-                (tool-spec-p tool)
-                (stringp assistant-msg)
-                (stringp tool-result)
-                (agent-state-p st))
-           (agent-state-p (react-step-with-conversation 
-                           action tool assistant-msg tool-result st))))

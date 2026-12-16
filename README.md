@@ -79,15 +79,10 @@ All theorems are in [verified-agent.lisp](src/verified-agent.lisp) unless noted 
 | `truncate-to-fit-fits` | Truncation produces a list fitting the token budget when the system prompt fits |
 | `truncate-output-length-bound` | Tool-output truncation never exceeds `max-chars` |
 | `drop-oldest-until-fit-is-sublist` | Dropped messages are a sublist of original |
-| `add-message-returns-list` | Adding messages preserves list type |
 
 ### Type Preservation
 
-| Theorem | What It Proves |
-|---------|----------------|
-| `react-step-preserves-agent-state` | ReAct step returns valid agent state |
-| `deduct-preserves-agent-state` | Budget deduction returns valid agent state |
-| `increment-preserves-agent-state` | Step increment returns valid agent state |
+Every `define` transition with `:returns (new-st agent-state-p)` automatically generates an `AGENT-STATE-P-OF-...` theorem (for example `AGENT-STATE-P-OF-REACT-STEP`, `AGENT-STATE-P-OF-DEDUCT-TOOL-COST`, and `AGENT-STATE-P-OF-INCREMENT-STEP`), so no hand-written duplicates are needed.
 
 > **Note on error handling:** Tool execution errors are *not* internal errors—they are returned to the agent as messages so it can see and recover from them. The `add-tool-result-preserves-*` theorems prove this is safe. Only infrastructure failures (LLM unreachable, budget exhausted) halt the loop.
 

@@ -287,26 +287,14 @@ At any point, exactly one of these holds:
 
 ### Preservation Theorems
 
-All state transitions preserve `agent-state-p`:
-- `deduct-preserves-agent-state`
-- `increment-preserves-agent-state`
-- `update-satisfaction-preserves-agent-state`
-- `mark-done-preserves-agent-state`
-- `set-error-preserves-agent-state`
-- `react-step-preserves-agent-state`
-- `init-agent-conversation-preserves-agent-state`
-- `add-user-msg-preserves-agent-state`
-- `add-assistant-msg-preserves-agent-state`
-- `add-tool-result-preserves-agent-state`
-- `react-step-with-conversation-preserves-agent-state`
+All state transitions preserve `agent-state-p` via the `AGENT-STATE-P-OF-...` theorems generated automatically by `define`/FTY (for example `AGENT-STATE-P-OF-REACT-STEP`), so no manually duplicated preservation theorems are needed.
 
 ### Conversation Preservation Theorems
 
 Adding messages only changes the `:messages` field, preserving control flow:
 - `add-assistant-msg-preserves-must-respond-p` — Conversation doesn't affect termination
-- `add-assistant-msg-preserves-has-error-p` — Error state unchanged
 - `add-tool-result-preserves-has-error-p` — Tool results don't affect errors
-- All field-level preservation: `done`, `error-state`, `step-counter`, `max-steps`, `token-budget`, `time-budget`
+- `complete-react-step-preserves-done` / `complete-react-step-preserves-error-state` / `complete-react-step-preserves-step-counter` — Result recording preserves control bookkeeping
 
 ### Context Management Theorems (context-manager.lisp)
 

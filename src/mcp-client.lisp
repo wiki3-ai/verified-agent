@@ -84,11 +84,6 @@
   :tag :mcp-result
   :layout :tree)
 
-;; Quick check for success
-(define mcp-result-ok-p ((result mcp-result-p))
-  :returns (ok booleanp)
-  (not (mcp-result->has-error result)))
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; JSON-RPC 2.0 Serialization Stubs
 ;;
@@ -457,14 +452,6 @@
                  (list (cons "code" code)
                        (cons "session_id" session-id)))))
     (mcp-call-tool conn "check_syntax" args state)))
-
-(defun syntax-error-p (result)
-  "Check if a check_syntax result indicates syntax errors.
-   Returns T if the result starts with 'Syntax errors found'."
-  (declare (xargs :guard (stringp result)))
-  (let ((prefix "Syntax errors found"))
-    (and (>= (length result) (length prefix))
-         (equal (subseq result 0 (length prefix)) prefix))))
 
 (defun mcp-acl2-execute (conn code state)
   "Execute ACL2 code block via MCP. Handles multiple forms automatically.

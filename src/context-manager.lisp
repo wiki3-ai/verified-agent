@@ -82,20 +82,8 @@
   (estimate-tokens (messages-char-length msgs)))
 
 ;;;============================================================================
-;;; Part 4: Context Capacity Predicates
+;;; Part 4: Context Capacity Predicate
 ;;;============================================================================
-
-;; Check if adding a message would exceed context limit
-(define context-fits-p ((new-msg chat-message-p)
-                        (current-msgs chat-message-list-p)
-                        (max-tokens natp))
-  :returns (fits booleanp)
-  (b* ((current-chars (messages-char-length current-msgs))
-       (new-chars (message-char-length new-msg))
-       (total-chars (+ current-chars new-chars))
-       (total-tokens (estimate-tokens total-chars))
-       (available (available-tokens max-tokens)))
-    (<= total-tokens available)))
 
 ;; Check if messages fit within token limit
 (define messages-fit-p ((msgs chat-message-list-p)
@@ -104,14 +92,6 @@
   (b* ((total-tokens (messages-token-estimate msgs))
        (available (available-tokens max-tokens)))
     (<= total-tokens available)))
-
-;; Calculate remaining token capacity
-(define remaining-tokens ((msgs chat-message-list-p)
-                          (max-tokens natp))
-  :returns (remaining natp)
-  (b* ((used-tokens (messages-token-estimate msgs))
-       (available (available-tokens max-tokens)))
-    (nfix (- available used-tokens))))
 
 ;;;============================================================================
 ;;; Part 5: System Prompt Detection
@@ -404,27 +384,6 @@
                                   (length
                                    str::fast-string-append
                                    string-append)))))
-
-;; Theorem: messages-char-length is non-negative
-(defthm messages-char-length-natp
-  (natp (messages-char-length msgs))
-  :hints (("Goal" :in-theory (enable messages-char-length)))
-  :rule-classes :type-prescription)
-
-;; Theorem: estimate-tokens is non-negative
-(defthm estimate-tokens-natp
-  (implies (natp chars)
-           (natp (estimate-tokens chars)))
-  :hints (("Goal" :in-theory (enable estimate-tokens)))
-  :rule-classes :type-prescription)
-
-;; Theorem: add-message returns a chat-message-list
-(defthm add-message-returns-list
-  (implies (and (chat-message-p msg)
-                (chat-message-list-p msgs)
-                (natp max-tokens))
-           (chat-message-list-p (add-message msg msgs max-tokens)))
-  :hints (("Goal" :in-theory (enable add-message))))
 
 ;;;============================================================================
 ;;; Part 10: System Prompt Preservation Theorem

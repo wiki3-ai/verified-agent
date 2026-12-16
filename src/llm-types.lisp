@@ -65,15 +65,6 @@
   :elt-type chat-message-p
   :true-listp t)
 
-;; Utility: Check if conversation has a system message
-(define has-system-message-p ((messages chat-message-list-p))
-  :returns (has booleanp)
-  (if (endp messages)
-      nil
-    (let ((role (chat-message->role (car messages))))
-      (or (chat-role-case role :system t :otherwise nil)
-          (has-system-message-p (cdr messages))))))
-
 ;; Utility: Find the last assistant message (if any).
 (define last-assistant-message ((messages chat-message-list-p))
   :returns (msg (or (null msg) (chat-message-p msg)))
@@ -212,13 +203,6 @@
     (model-state-case st
       :loaded t
       :not-loaded nil)))
-
-(define model-is-llm-p ((m model-info-p))
-  :returns (is-llm booleanp)
-  (let ((tp (model-info->type m)))
-    (model-type-case tp
-      :llm t
-      :otherwise nil)))
 
 (define model-is-completions-p ((m model-info-p))
   :returns (is-completions booleanp)
