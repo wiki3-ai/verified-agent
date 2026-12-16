@@ -37,6 +37,15 @@ fi
 "${VENV}/bin/pip" install -e "${WORKSPACE_FOLDER}/acl2-mcp[dev]"
 echo "✓ acl2-mcp installed"
 
+# --- ACL2 Knowledge Graph MCP server ---
+# Vendored from wiki3-ai/acl2-kg-mcp and ported to the MCP 2.x Server API,
+# so it shares the main venv with acl2-mcp. It queries a Weaviate instance on
+# the host; see README.md for the data volume and Ollama requirements.
+echo ""
+echo "Setting up ACL2 KG MCP..."
+"${VENV}/bin/pip" install -e "${WORKSPACE_FOLDER}/acl2-kg-mcp[dev]" langchain-ollama
+echo "✓ acl2-kg-mcp installed"
+
 # --- parinfer-rust CLI ---
 # The ACL2-side parinfer-fixer.lisp shells out to the parinfer-rust executable.
 echo ""

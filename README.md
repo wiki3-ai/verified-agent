@@ -138,6 +138,70 @@ kernelspec provisioned above (and `common-lisp_sbcl` for Common Lisp).
 > .venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
 > ```
 
+### 3a. ACL2 KG MCP (optional)
+
+The vendored `acl2-kg-mcp` server (from
+[wiki3-ai/acl2-kg-mcp](https://github.com/wiki3-ai/acl2-kg-mcp)) is
+registered as a second stdio MCP server. It exposes ACL2 knowledge-graph
+tools (`kg_stats`, `kg_search`, `kg_get_symbol`, `kg_get_notebook`,
+`kg_get_include_book`, etc.) backed by a Weaviate database. It is ported to
+the MCP 2.x `Server` API and shares the main `.venv` with `acl2-mcp`:
+
+```bash
+pip install -e 'acl2-kg-mcp[dev]' langchain-ollama
+```
+
+The KG data is **not** in this repo. It lives in the Weaviate data volume
+(`weaviate_data`, ~14.5k notebooks / 507k cells / 403k symbols / 15k
+summaries / 14k paper chunks) created by the `wiki3-kg` Weaviate container.
+Run Weaviate on the host (Docker Desktop) so the container can reach it at
+`host.docker.internal:8080` (HTTP) and `:50051` (gRPC). If the volume still
+exists on the machine that ran the ingestion (for example a Mac Studio),
+export and restore it:
+
+```bash
+# On the machine that already has the volume:
+docker run --rm -v weaviate_data:/data -v "$PWD":/backup alpine \
+    tar czf /backup/weaviate_data.tar.gz -C /data .
+
+# On this machine:
+docker volume create weaviate_data
+docker run --rm -v weaviate_data:/data -v "$PWD":/backup alpine \
+    sh -c 'tar xzf /backup/weaviate_data.tar.gz -C /data'
+```
+
+Start Weaviate with the same settings as upstream
+`context/wiki3-kg/Dockerfile`:
+
+```bash
+docker run -d --name weaviate_local \
+    -p 8080:8080 -p 50051:50051 \
+    --mount type=volume,src=weaviate_data,dst=/var/lib/weaviate \
+    -e AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true \
+    -e QUERY_DEFAULTS_LIMIT=25 \
+    -e PERSISTENCE_DATA_PATH=/var/lib/weaviate \
+    -e ENABLE_MODULES=text2vec-ollama,generative-ollama \
+    -e OLLAMA_API_ENDPOINT=http://host.docker.internal:11434 \
+    cr.weaviate.io/semitechnologies/weaviate:latest
+```
+
+`DoclingPapers` semantic search and Weaviate's `text2vec-ollama` module also
+need Ollama on the host at `host.docker.internal:11434` with the
+`nomic-embed-text` model (`ollama pull nomic-embed-text`). Without Ollama,
+keyword search still works but semantic search falls back or fails.
+
+Check connectivity from the dev container:
+
+```bash
+curl -s http://host.docker.internal:8080/v1/.well-known/ready
+curl -s http://host.docker.internal:11434/api/tags
+```
+
+To point at a Weaviate/Ollama instance on another machine (for example a
+Mac Studio on the LAN), change `WEAVIATE_HOST` in the `acl2-kg-mcp` entry
+in `.devcontainer/devcontainer.json`; the server uses the same host for
+Ollama at port 11434. Then ask the assistant to run `kg_stats` to verify.
+
 ### 4. Run Interactive Demo (Unsloth Desktop on the host)
 
 Unsloth Desktop runs on the host and exposes an OpenAI-compatible API at
@@ -251,6 +315,14 @@ verified-agent/
 │   ├── README.md
 │   ├── LICENSE
 │   └── SECURITY.md
+├── acl2-kg-mcp/                # ACL2 knowledge-graph MCP server (vendored)
+│   ├── acl2_kg_mcp/
+│   │   ├── server.py           # MCP 2.x tools + transports
+│   │   └── weaviate_client.py  # Weaviate query helpers
+│   ├── tests/
+│   ├── pyproject.toml
+│   ├── README.md
+│   └── LICENSE
 ├── .gitignore
 ├── CLAUDE.md                   # Quick context for AI assistants
 ├── LICENSE                     # BSD 3-Clause
@@ -379,6 +451,7 @@ cd src && cert.pl verified-agent.lisp
 
 # Run MCP server tests
 cd acl2-mcp && python -m pytest
+cd acl2-kg-mcp && python -m pytest   # Weaviate-backed tests skip if unavailable
 ```
 
 ### Starting MCP Server for Testing
