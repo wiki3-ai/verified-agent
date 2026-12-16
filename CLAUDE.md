@@ -36,8 +36,8 @@ make install-mcp-kernel
 make test
 
 # Start the MCP server over HTTP for the ACL2 mcp-client book
-# (mcp-proxy pins mcp<2, so it lives in .venv-mcp-proxy)
-.venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
+# (auto-started on container start by devcontainer postStartCommand; this is idempotent)
+.devcontainer/start-mcp-proxy.sh
 ```
 
 ### LLM Provider Configuration

@@ -105,9 +105,18 @@ cert.pl verified-agent.lisp
 
 ### 3. Start acl2-mcp
 
+No manual step is needed in the dev container:
+
+- VS Code launches `acl2-mcp` over stdio automatically (the `mcp.servers`
+  entry in `.devcontainer/devcontainer.json`).
+- On every container start, `.devcontainer/postStartCommand` runs
+  `.devcontainer/start-mcp-proxy.sh`, which starts `mcp-proxy` in the
+  background so the ACL2-side client has a Streamable HTTP endpoint at
+  `http://localhost:8000/mcp`.
+
 The dev container installs the `acl2-mcp` package (which builds the bundled
 parinfer library) and provisions the ACL2 Jupyter kernelspec on first use.
-To do it manually:
+To do the same manually:
 
 ```bash
 pip install -e 'acl2-mcp[dev]'
@@ -116,7 +125,7 @@ acl2-mcp-install                       # installs the ACL2 Jupyter kernelspec
 # mcp-proxy pins mcp<2 while acl2-mcp needs mcp>=2.3, so keep it in its own venv
 python3 -m venv .venv-mcp-proxy
 .venv-mcp-proxy/bin/pip install mcp-proxy
-.venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
+.devcontainer/start-mcp-proxy.sh       # idempotent; starts the HTTP endpoint
 ```
 
 `acl2-mcp` now runs ACL2 through the ACL2 Jupyter kernel, so the kernelspec
@@ -340,8 +349,9 @@ cd acl2-mcp && python -m pytest
 # Provision parinfer + kernelspec once
 acl2-mcp-install
 
-# Via mcp-proxy for HTTP transport (proxy lives in its own venv, see above)
-.venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
+# HTTP endpoint for the ACL2 client (also started automatically on
+# container start by devcontainer postStartCommand; idempotent)
+.devcontainer/start-mcp-proxy.sh
 ```
 
 ## Design Philosophy

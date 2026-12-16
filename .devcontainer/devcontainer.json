@@ -2,16 +2,16 @@
     "name": "ACL2 Verified Agent",
     "image": "ghcr.io/jimwhite/acl2-jupyter:latest",
     "forwardPorts": [
-        8888
+        8899
     ],
     "portsAttributes": {
-        "8888": {
+        "8899": {
             "label": "Jupyter",
             "requireLocalPort": true
         }
     },
     "containerEnv": {
-        "JUPYTER_PORT": "8888",
+        "JUPYTER_PORT": "8899",
         "RESTARTABLE": "yes",
         "USER": "jovyan",
         "ACL2_LISP": "sbcl",
@@ -24,7 +24,7 @@
         "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerWorkspaceFolder}/.venv-mcp-proxy/bin:${containerEnv:HOME}/.cargo/bin:${containerEnv:PATH}"
     },
     "postCreateCommand": ".devcontainer/post-create.sh ${containerWorkspaceFolder}",
-    "postStartCommand": "grep -q 'source.*\\.venv/bin/activate' ~/.bashrc || echo 'source ${containerWorkspaceFolder}/.venv/bin/activate' >> ~/.bashrc",
+    "postStartCommand": "grep -q 'source.*\\.venv/bin/activate' ~/.bashrc || echo 'source ${containerWorkspaceFolder}/.venv/bin/activate' >> ~/.bashrc; .devcontainer/start-mcp-proxy.sh ${containerWorkspaceFolder}",
     "customizations": {
         "vscode": {
             "extensions": [

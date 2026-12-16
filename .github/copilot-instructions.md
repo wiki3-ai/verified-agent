@@ -228,9 +228,9 @@ acl2-mcp-install
 # Run the MCP server test suite
 cd acl2-mcp && python -m pytest
 
-# Install mcp-proxy (pins mcp<2, so keep it in its own venv) and start it
-python3 -m venv .venv-mcp-proxy && .venv-mcp-proxy/bin/pip install mcp-proxy
-.venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
+# HTTP endpoint for the ACL2 client (auto-started on container start by
+# devcontainer postStartCommand; idempotent)
+.devcontainer/start-mcp-proxy.sh
 ```
 
 ```lisp
