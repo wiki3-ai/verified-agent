@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-A formally verified ReAct agent implemented in ACL2 with FTY types. The agent's decision logic is proven correct—external tools (knowledge graphs, vector stores, LLMs) are accessed via MCP and treated as oracles with bounded-response axioms.
+An ACL2/FTY-verified ReAct decision and state-transition core with an executable provider/MCP chat runtime. The ACL2 theorems cover the pure core; provider response parsing, HTTP/MCP effects, and end-to-end loop composition are not formally verified.
 
 ## Architecture
 
@@ -17,8 +17,9 @@ A formally verified ReAct agent implemented in ACL2 with FTY types. The agent's 
 │  └── truncate-preserves-system-prompt                           │
 ├─────────────────────────────────────────────────────────────────┤
 │  Layer 4: ReAct Loop with Conversation                          │
-│  ├── react-step (single iteration)                              │
-│  ├── react-step-with-conversation (state + messages)            │
+│  ├── prepare-react-step (state + authorization preflight)       │
+│  ├── complete-react-step (record tool result)                   │
+│  ├── react-step-with-conversation (pure composition)             │
 │  └── remaining-steps (termination measure)                      │
 ├─────────────────────────────────────────────────────────────────┤
 │  Layer 3: State Transitions                                     │
@@ -42,13 +43,12 @@ A formally verified ReAct agent implemented in ACL2 with FTY types. The agent's 
 │  └── chat-role, chat-message, chat-message-list                 │
 └─────────────────────────────────────────────────────────────────┘
                               │
-                              │ MCP Protocol
+                              │ provider HTTP + optional MCP HTTP
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                    External Tools (MCP)                         │
+│                    Runtime Integrations                         │
 ├─────────────────────────────────────────────────────────────────┤
-│  acl2-mcp        │  LLM              │  Future: KG, Vector      │
-│  (Code execution)│  (Language Model) │  (Oxigraph, Qdrant)      │
+│  LLM provider    │  acl2-mcp (optional HTTP tool adapter)        │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -66,7 +66,9 @@ verified-agent/
 │   ├── http-json-raw.lsp   # Raw Lisp HTTP implementation
 │   ├── mcp-client.lisp     # MCP JSON-RPC client
 │   ├── mcp-client-raw.lsp  # Raw Lisp MCP serialization
-│   ├── agent-runner.lisp   # Runtime driver for code execution agent
+│   ├── chat-lib.lisp       # Provider loop with verified preflight
+│   ├── chat-unsloth.lisp   # Unsloth Desktop entry point
+│   ├── agent-runner.lisp   # One-shot wrapper over chat-lib
 │   ├── parinfer-fixer.lisp # Fix unbalanced parens in LLM output
 │   └── chat-demo.lisp      # Interactive demo
 ├── acl2-mcp/               # Python MCP server for ACL2
@@ -79,12 +81,19 @@ verified-agent/
     └── copilot-instructions.md
 ```
 
+## Runtime Verification Boundary
+
+- ACL2 proves properties of pure state transitions and their predicates.
+- `chat-lib.lisp` parses fenced code from provider text, runs `prepare-react-step`, and dispatches ACL2-MCP only when preparation returns no agent error.
+- `mcp-client.lisp` uses HTTP; VS Code separately launches acl2-mcp over stdio for the assistant. The ACL2 agent needs `mcp-proxy` only when code execution is enabled.
+- Provider parsing, HTTP/MCP behavior, full loop composition, and estimated tool costs are outside the ACL2 proofs. LLM token usage is not charged to `token-budget` yet.
+
 ## Design Principles
 
 1. **Verify the decision logic, not the world** — ACL2 proves properties about how the agent decides
-2. **Keep verified core simple** — Complex operations (LLM, code execution) handled by external driver
+2. **Keep the proof boundary explicit** — Pure transitions are certified; HTTP, provider parsing, and MCP effects stay in the runtime adapter
 3. **FTY over STObj** — Cleaner types, auto-generated theorems, easier reasoning
-4. **MCP for external tools** — acl2-mcp provides code execution, future: Oxigraph, Qdrant
+4. **MCP for external tools** — acl2-mcp provides optional code execution through the ACL2 HTTP client
 5. **Fix LLM output with parinfer** — Automatically correct unbalanced parens using indentation
 
 ## Key Files
@@ -96,7 +105,8 @@ verified-agent/
 | `llm-types.lisp` | FTY message types (chat-role, chat-message) |
 | `llm-client.lisp` | HTTP client for LM Studio |
 | `mcp-client.lisp` | MCP client with persistent ACL2 sessions |
-| `agent-runner.lisp` | Runtime driver integrating all components + parinfer |
+| `chat-lib.lisp` | Provider runtime with verified preflight before MCP execution |
+| `agent-runner.lisp` | One-shot wrapper over the shared chat runtime |
 | `parinfer-fixer.lisp` | Parinfer integration for fixing LLM code output |
 | `chat-demo.lisp` | Interactive ReAct demo with code execution |
 

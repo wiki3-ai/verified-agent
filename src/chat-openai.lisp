@@ -2,9 +2,10 @@
 ; =========================================================
 ; This file demonstrates using OpenAI's API instead of a local LLM.
 ;
-; Prerequisites:
-;   1. Set OPENAI_API_KEY environment variable
-;   2. Start the MCP server: mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
+; Prerequisite:
+;   Set OPENAI_API_KEY in the environment.
+; For ACL2 code execution from this agent, also start mcp-proxy in a separate
+; environment; without it the chat can still run but MCP execution is disabled.
 ;
 ; Usage:
 ;   cd src

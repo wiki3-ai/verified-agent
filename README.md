@@ -1,12 +1,12 @@
 # ACL2 Verified Agent
 
-A formally verified ReAct agent implemented in ACL2 with FTY types. The agent's decision logic is mathematically proven correct, while external tools (LLMs, code execution) are accessed via the Model Context Protocol (MCP).
+A ReAct agent with an ACL2/FTY-verified decision and state-transition core. Its live chat runtime connects to LLM providers and can dispatch ACL2 code through the HTTP MCP client.
 
 ## What is This?
 
 This project demonstrates how to build AI agents with **formally verified decision logic**:
 
-- **Proven Safety**: ACL2 proves that the agent respects permissions, stays within budget, and terminates
+- **Proven Core Properties**: ACL2 proves permission implications, budget-safe transitions, and conditions that force the core to stop
 - **Proven Correctness**: State transitions preserve invariants; context management preserves system prompts
 - **Practical Integration**: LLM integration via local (LM Studio) or cloud (OpenAI) providers, code execution via MCP
 
@@ -16,11 +16,18 @@ This project demonstrates how to build AI agents with **formally verified decisi
 - ✅ **Permission model** with file access levels and code execution controls
 - ✅ **Budget tracking** for tokens and time
 - ✅ **Context management** with sliding window truncation that preserves system prompts
-- ✅ **Proven termination** via max-steps bound
-- ✅ **MCP integration** for ACL2 code execution with persistent sessions
-- ✅ **LLM integration** via local (LM Studio) or cloud (OpenAI) providers
+- ✅ **Bounded chat turns** use the agent state's max-steps and must-respond conditions
+- ✅ **MCP integration** for ACL2 code execution with persistent sessions (requires `mcp-proxy` when the ACL2 runtime calls the stdio server)
+- ✅ **LLM integration** via Unsloth Desktop, LM Studio, OpenAI, or compatible providers
 - ✅ **Cloud provider support** with OpenAI, custom endpoints (Anthropic, Azure planned)
 - ✅ **Parinfer integration** to auto-fix unbalanced parens in LLM-generated code
+
+**Verification boundary:** ACL2 proves the pure state transitions and their
+properties; the chat loop is executable ACL2 program code, not a fully proved
+end-to-end ReAct implementation. It parses fenced code from provider text and
+calls `prepare-react-step` before dispatching an MCP tool. ACL2-MCP/HTTP,
+provider responses, and the tool-cost estimates are outside the formal proof.
+LLM token usage is not currently deducted from the agent's token budget.
 
 ## Proven Properties
 
@@ -30,7 +37,8 @@ All theorems are in [verified-agent.lisp](src/verified-agent.lisp) unless noted 
 
 | Theorem | What It Proves |
 |---------|----------------|
-| `permission-safety` | Tool invocation requires permission |
+| `permission-safety` | A permitted invocation satisfies the tool permission predicate |
+| `prepare-react-step-authorizes-tool-call` | A tool-call preflight with no policy error satisfies permission and budget checks |
 | `budget-bounds-after-deduct` | Budgets remain non-negative after deduction |
 | `termination-by-max-steps` | Reaching max-steps forces agent to respond |
 | `remaining-steps-decreases-after-increment` | Step counter progress guarantees termination |
@@ -60,13 +68,6 @@ All theorems are in [verified-agent.lisp](src/verified-agent.lisp) unless noted 
 | `truncate-to-fit-length-bound` | Truncated list never exceeds original length |
 | `drop-oldest-until-fit-is-sublist` | Dropped messages are a sublist of original |
 | `add-message-returns-list` | Adding messages preserves list type |
-
-### External Tool Axioms (encapsulated)
-
-| Axiom | What It Guarantees |
-|---------|----------------|
-| `external-tool-call-returns-list` | Tool calls return a proper list |
-| `external-tool-call-bounded` | Response length is bounded (resource safety) |
 
 ### Type Preservation
 
@@ -190,7 +191,7 @@ Available models: `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`, `gpt-3.5-turbo`, etc.
 │                    Verified Agent (ACL2)                        │
 │  Proven: permission-safety, budget-bounds, termination          │
 ├─────────────────────────────────────────────────────────────────┤
-│  ReAct Loop: react-step → LLM → extract code → execute → loop   │
+│  ReAct Loop: LLM → parse action → verified preflight → MCP      │
 ├─────────────────────────────────────────────────────────────────┤
 │  Context Manager: truncate-to-fit preserves system prompt       │
 ├─────────────────────────────────────────────────────────────────┤
@@ -202,7 +203,7 @@ Available models: `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`, `gpt-3.5-turbo`, etc.
                               │ MCP / HTTP
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  External Tools: acl2-mcp (code execution), LM Studio (LLM)     │
+│  Runtime: LLM provider + optional HTTP MCP adapter               │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -224,7 +225,8 @@ verified-agent/
 │   ├── http-json-raw.lsp       # Raw Lisp HTTP implementation
 │   ├── mcp-client.lisp         # MCP JSON-RPC client
 │   ├── mcp-client-raw.lsp      # Raw Lisp MCP serialization
-│   ├── agent-runner.lisp       # Runtime driver for code execution
+│   ├── agent-runner.lisp       # One-shot wrapper over chat-lib
+│   ├── chat-lib.lisp           # Provider loop with verified preflight
 │   ├── parinfer-fixer.lisp     # Fix unbalanced parens in LLM output
 │   ├── chat-demo.lisp          # Interactive demo (local LLM)
 │   ├── chat-unsloth.lisp       # Interactive demo (Unsloth Desktop)
@@ -312,8 +314,9 @@ The agent supports both local and cloud LLM providers:
 **Provider Configuration:**
 
 ```lisp
-;; Unsloth Desktop (host service; key comes from UNSLOTH_API_KEY)
-(make-unsloth-provider-config "api-key-from-env" "model-name")
+;; Unsloth Desktop reads UNSLOTH_API_KEY and UNSLOTH_MODEL from the environment
+(ld "chat-unsloth.lisp")
+(chat-unsloth state)
 
 ;; Local LM Studio (default)
 (make-local-provider-config "model-name")

@@ -306,29 +306,7 @@
   :hints (("Goal" :in-theory (enable has-error-p))))
 
 ;;;============================================================================
-;;; Part 9: External Tool Oracle (Encapsulated)
-;;;============================================================================
-
-;; Abstract external tool calls - models MCP tools (Oxigraph, Qdrant, LLM)
-;; ACL2 proves properties GIVEN ANY implementation satisfying these axioms
-(encapsulate
-  (((external-tool-call * *) => *))
-  
-  ;; Local witness function
-  (local (defun external-tool-call (tool-name query)
-           (declare (ignore tool-name query))
-           (list 'success nil)))
-  
-  ;; Axiom: external calls return a list
-  (defthm external-tool-call-returns-list
-    (true-listp (external-tool-call tool-name query)))
-  
-  ;; Axiom: response has bounded length (resource safety)
-  (defthm external-tool-call-bounded
-    (< (len (external-tool-call tool-name query)) 10000)))
-
-;;;============================================================================
-;;; Part 10: ReAct Step Function
+;;; Part 9: ReAct Step Function
 ;;;============================================================================
 
 ;; Execute one ReAct step: process action and update state
@@ -350,7 +328,46 @@
   :guard-hints (("Goal" :in-theory (enable must-respond-p))))
 
 ;; Execute ReAct step with conversation management
-;; Takes assistant's thought+action and tool result, updates both state and conversation
+;; Record the assistant response and apply verified state transitions before
+;; any external tool is invoked.
+(define prepare-react-step ((action agent-action-p)
+                            (tool tool-spec-p)
+                            (assistant-msg stringp)
+                            (st agent-state-p))
+  :returns (new-st agent-state-p)
+  :guard (not (must-respond-p st))
+  (react-step action tool (add-assistant-msg assistant-msg st))
+  :guard-hints (("Goal" :in-theory (enable must-respond-p react-step))))
+
+;; Record the external tool result after the prepared step authorized it.
+(define complete-react-step ((action agent-action-p)
+                             (tool-result stringp)
+                             (st agent-state-p))
+  :returns (new-st agent-state-p)
+  (if (and (agent-action-case action :tool-call)
+           (not (has-error-p st)))
+      (add-tool-result tool-result st)
+    (agent-state-fix st)))
+
+;; A runtime may call the external tool only after this preflight succeeds.
+(defthm prepare-react-step-authorizes-tool-call
+  (implies (and (agent-action-p action)
+                (agent-action-case action :tool-call)
+                (tool-spec-p tool)
+                (stringp assistant-msg)
+                (agent-state-p st)
+                (not (must-respond-p st))
+                (not (has-error-p
+                      (prepare-react-step action tool assistant-msg st))))
+           (can-invoke-tool-p
+            tool
+            (increment-step (add-assistant-msg assistant-msg st))))
+    :hints (("Goal" :in-theory
+      (enable prepare-react-step react-step has-error-p set-error
+        can-invoke-tool-p tool-permitted-p
+        tool-budget-sufficient-p))))
+
+;; Convenience transition for pure callers that already have a tool result.
 (define react-step-with-conversation ((action agent-action-p)
                                       (tool tool-spec-p)
                                       (assistant-msg stringp)
@@ -358,20 +375,13 @@
                                       (st agent-state-p))
   :returns (new-st agent-state-p)
   :guard (not (must-respond-p st))
-  (b* (;; First add assistant's response to conversation
-       (st (add-assistant-msg assistant-msg st))
-       ;; Execute the state transition
-       (st (react-step action tool st))
-       ;; For tool calls, add the tool result if no error
-       (st (if (and (agent-action-case action :tool-call)
-                    (not (has-error-p st)))
-               (add-tool-result tool-result st)
-             st)))
-    st)
-  :guard-hints (("Goal" :in-theory (enable must-respond-p react-step))))
+  (complete-react-step
+   action tool-result
+   (prepare-react-step action tool assistant-msg st))
+  :guard-hints (("Goal" :in-theory (enable must-respond-p prepare-react-step))))
 
 ;;;============================================================================
-;;; Part 11: Core Safety Theorems
+;;; Part 10: Core Safety Theorems
 ;;;============================================================================
 
 ;; Theorem: can-invoke implies tool-permitted (permission safety)
@@ -431,7 +441,7 @@
   :hints (("Goal" :in-theory (enable remaining-steps increment-step))))
 
 ;;;============================================================================
-;;; Part 12: State Preservation Theorems
+;;; Part 11: State Preservation Theorems
 ;;;============================================================================
 
 ;; All state transitions preserve agent-state-p (auto-proved by FTY)

@@ -1,12 +1,21 @@
 # Verified Agent Specification
 
-**Version:** 1.5  
-**Date:** December 31, 2025  
-**Implementation:** [verified-agent.lisp](../../experiments/agents/verified-agent.lisp)
+**Version:** 1.5 (original document)
+**Original date:** December 31, 2025
+**Last reviewed:** December 16, 2026
+**Implementation:** `verified-agent.lisp` in this directory
+
+> **Current status (December 16, 2026):** This document contains historical
+> design notes from earlier phases. The supported runtime is `chat-lib.lisp`
+> with `chat-unsloth.lisp` as the Unsloth entry point; `agent-runner.lisp` is a
+> one-shot wrapper over that runtime. ACL2 proves the pure transition core,
+> not the provider parsing, HTTP/MCP effects, or the end-to-end loop. Treat
+> phase plans and examples below as historical unless they match the current
+> source files.
 
 ## Overview
 
-A formally verified ReAct agent implemented in ACL2 with FTY types. The agent's decision logic is proven correct—external tools (knowledge graphs, vector stores, LLMs) are accessed via MCP and treated as oracles with bounded-response axioms.
+An ACL2/FTY-verified ReAct decision and state-transition core with an executable LLM/MCP runtime. The core proves properties of its pure transitions; external responses have no formal response-shape or size guarantee.
 
 ### Design Philosophy
 
@@ -55,14 +64,12 @@ A formally verified ReAct agent implemented in ACL2 with FTY types. The agent's 
 │  └── chat-role, chat-message, chat-message-list                 │
 └─────────────────────────────────────────────────────────────────┘
                               │
-                              │ encapsulate (external-tool-call)
+                              │ provider HTTP + optional MCP HTTP
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                    External Tools (MCP)                         │
+│                    Runtime Integrations                         │
 ├─────────────────────────────────────────────────────────────────┤
-│  Oxigraph         │  Qdrant           │  LLM                    │
-│  (RDF/OWL KG)     │  (Vector Store)   │  (Language Model)       │
-│  + Horned-OWL     │                   │                         │
+│  LLM provider     │  acl2-mcp via HTTP (optional tool adapter)  │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -70,7 +77,15 @@ A formally verified ReAct agent implemented in ACL2 with FTY types. The agent's 
 
 ## Runtime Components
 
-The verified agent's decision logic is proven correct in ACL2. The runtime components integrate it with real external services.
+### Supported Runtime Path
+
+1. `chat-unsloth.lisp` reads `UNSLOTH_API_KEY` and `UNSLOTH_MODEL` from the environment, then calls `interactive-chat-loop-with-provider`.
+2. `chat-lib.lisp` sends the current conversation to the configured provider and extracts an ACL2 code fence as a `:tool-call`; responses without a code fence are `:final-answer` actions.
+3. `prepare-react-step` records the assistant response, increments the per-turn step, and applies the verified permission/budget transition.
+4. The runtime calls ACL2-MCP over HTTP only when preparation returns no agent error. This HTTP client is separate from VS Code's stdio MCP connection.
+5. `complete-react-step` records the MCP result, then the loop continues until the final-answer action or the agent's stop conditions.
+
+Theorems prove properties of the transition functions, including that a successful tool-call preflight implies `can-invoke-tool-p`. The `chat-lib` loop, code-fence parser, ACL2-MCP transport, and provider responses remain executable integration code; they are not proved as one end-to-end ACL2 function. Tool costs are fixed estimates, and LLM token usage is not currently deducted from `token-budget`.
 
 ### File Overview
 
@@ -79,28 +94,25 @@ The verified agent's decision logic is proven correct in ACL2. The runtime compo
 | `verified-agent.lisp` | Core types, decision functions, safety theorems | ✅ Certified |
 | `context-manager.lisp` | Conversation history with sliding window truncation | ✅ Certified |
 | `llm-types.lisp` | FTY types for chat messages (role, message, list) | ✅ Certified |
-| `llm-client.lisp` | HTTP client for LM Studio chat completions | ✅ Certified |
-| `mcp-client.lisp` | MCP JSON-RPC client for code execution | ✅ Certified |
-| `agent-runner.lisp` | **Runtime driver** integrating all components | ✅ Certified |
+| `llm-client.lisp` | HTTP client for OpenAI-compatible chat completions | ACL2 book certified |
+| `mcp-client.lisp` | HTTP MCP client for ACL2 code execution | ACL2 book certified |
+| `chat-lib.lisp` | Provider loop with verified preflight before MCP execution | ACL2 book certified; loop itself is not formally verified |
+| `chat-unsloth.lisp` | Unsloth Desktop entry point and model listing | ACL2 book certified |
+| `agent-runner.lisp` | One-shot wrapper over `chat-lib.lisp` | ACL2 book certified |
 
 ### agent-runner.lisp
 
-The runtime driver that wires everything together:
+Compatibility entry point that delegates to the shared provider loop:
 
 ```lisp
 ;; Main entry point - run a code execution agent
 (run-code-agent "Compute factorial of 5" "qwen/qwen3-coder-30b" state)
 ```
 
-**Key Functions:**
-- `run-code-agent` — Initialize MCP connection, agent state, run loop
-- `agent-loop` — Main ReAct loop (up to max iterations)
-- `agent-step` — Single step: LLM call → extract code → execute → update state
-- `extract-code-block` — Find ` ```acl2 ` or ` ```lisp ` fenced code blocks
-- `execute-acl2-code` — Auto-detect form type and call appropriate MCP function
+`run-code-agent` initializes a local-provider config and MCP connection, then calls `chat-turn-with-provider`. The step loop, parser, and tool adapter live in `chat-lib.lisp`; there is no separate `agent-step` implementation.
 
-**Code Execution Format:**
-The LLM writes ACL2 code in markdown fenced blocks. The agent extracts and executes them:
+**Tool Call Format:**
+The current provider runtime treats one ACL2 code fence as one `acl2-evaluate` tool call:
 
 ````markdown
 To evaluate an expression:
@@ -120,19 +132,11 @@ To prove a theorem:
 ```
 ````
 
-**Auto-Detection:**
-The agent automatically routes code to the right MCP function:
-| Code Pattern | MCP Function | Purpose |
-|--------------|--------------|---------|
-| `(defun ...)` | `mcp-acl2-admit` | Test function definitions |
-| `(defthm ...)` or `(thm ...)` | `mcp-acl2-prove` | Attempt theorem proofs |
-| Other | `mcp-acl2-evaluate` | Evaluate expressions |
-
 **Runtime State:**
 ```lisp
 (fty::defprod runtime-state
-  ((agent agent-state-p)      ; verified agent state
-   (mcp-conn t)               ; MCP connection (endpoint . session-id)
+  ((agent agent-state-p)      ; agent conversation and control state
+  (mcp-conn t)               ; HTTP MCP connection
    (model-id stringp)))       ; LLM model identifier
 ```
 
@@ -297,26 +301,13 @@ Adding messages only changes the `:messages` field, preserving control flow:
 
 ---
 
-## External Tool Integration
+## Historical: Encapsulated Tool Design (Not Implemented)
 
-### Encapsulation Strategy
-
-External tools are modeled via ACL2's `encapsulate`:
-
-```lisp
-(encapsulate
-  (((external-tool-call * *) => *))
-  
-  ;; Axiom 1: Returns a list
-  (defthm external-tool-call-returns-list
-    (true-listp (external-tool-call tool-name query)))
-  
-  ;; Axiom 2: Bounded response
-  (defthm external-tool-call-bounded
-    (< (len (external-tool-call tool-name query)) 10000)))
-```
-
-**Interpretation:** ACL2 proves properties hold for ANY implementation satisfying these axioms. The runtime can use Oxigraph, Qdrant, or any MCP tool—proofs remain valid.
+Earlier versions described external tools with an ACL2 `external-tool-call`
+encapsulation and bounded-response axioms. That function had no runtime
+callers and has been removed. The current agent uses the HTTP MCP adapter
+described under Supported Runtime Path; its external responses are not
+axiomatized or formally bounded by ACL2.
 
 ### Planned MCP Tools
 
@@ -341,7 +332,7 @@ HTTP client integration for LM Studio using the Kestrel `htclient` library (wrap
 ┌─────────────────────────────────────────────────────────────────┐
 │                    Verified Agent (ACL2)                        │
 │  verified-agent.lisp                                            │
-│  └── external-tool-call dispatches to llm-chat-completion       │
+│  └── Defines pure state transitions and authorization checks    │
 ├─────────────────────────────────────────────────────────────────┤
 │                    LLM Client (ACL2)                            │
 │  llm-client.lisp                                                │
@@ -584,7 +575,13 @@ Verified context length management following mini-swe-agent's pattern but with A
 
 ---
 
-## Code Execution (Phase 1.8)
+## Historical: Code Execution Design (Phase 1.8)
+
+This phase write-up predates the current `chat-lib` runtime. Its external-Python-
+driver pseudocode and auto-routing of `defun`/`defthm` to separate MCP tools are
+not the current implementation. The supported runtime extracts one code fence,
+preflights the `acl2-evaluate` tool through `prepare-react-step`, and then calls
+the HTTP MCP client. See [Supported Runtime Path](#supported-runtime-path).
 
 ### Overview
 
@@ -680,16 +677,16 @@ def format_result(mcp_result):
         return f"Result: {extract_value(mcp_result)}"
 ```
 
-### Tool Specification (in verified-agent.lisp)
+### Current Tool Specification (`chat-lib.lisp`)
 
 ```lisp
-(defconst *acl2-compute-tool*
+(defconst *chat-tool-acl2-evaluate*
   (make-tool-spec
-    :name 'acl2-compute
+    :name 'acl2-evaluate
     :required-access 0        ; No file access needed
     :requires-execute t       ; Requires execute permission
-    :token-cost 200           ; Budget for result
-    :time-cost 10))           ; 10 second typical
+    :token-cost 200           ; Fixed estimate per call
+    :time-cost 10))           ; Fixed estimate per call
 ```
 
 ### Integration with Verified Agent
@@ -713,28 +710,12 @@ The agent's `execute-allowed` field gates code execution:
            (tool-permitted-p tool st)))
 ```
 
-### Files to Clean Up
-
-- **DELETE** `code-exec.lisp` — No longer needed; execution is external
-- **DELETE** `code-exec.acl2` — No longer needed
-- **DELETE** `code-exec-demo.lisp` — No longer needed
-- **KEEP** The tool spec constant can go in `verified-agent.lisp`
-
 ### Testing Code Execution
 
-Use acl2-mcp directly:
-
-```
-# Via MCP tools in Copilot/Claude
-mcp_acl2-mcp_evaluate :code "(+ 1 2)"
-mcp_acl2-mcp_evaluate :code "(append '(1 2) '(3 4))"
-mcp_acl2-mcp_evaluate :code "(car 5)"  ; test error handling
-
-# For stateful work (defuns that build on each other)
-mcp_acl2-mcp_start_session :name "agent-test"
-mcp_acl2-mcp_evaluate :session_id "..." :code "(defun foo (x) (+ x 1))"
-mcp_acl2-mcp_evaluate :session_id "..." :code "(foo 5)"
-```
+For assistant-led ACL2 work, use the stdio MCP server directly with tool names
+such as `evaluate`, `admit`, and `prove`. To exercise the ACL2-hosted runtime,
+start `mcp-proxy` separately and connect with `mcp-connect`; the two clients do
+not share a process or transport session.
 
 ---
 
@@ -742,23 +723,24 @@ mcp_acl2-mcp_evaluate :session_id "..." :code "(foo 5)"
 
 ### Overview
 
-The MCP client enables the verified agent to call acl2-mcp tools directly from ACL2 via HTTP. This provides an alternative to the external Python driver approach—the agent can execute code without leaving ACL2.
+The ACL2 runtime can call acl2-mcp over Streamable HTTP. This is optional for
+the devcontainer: VS Code itself launches acl2-mcp over stdio for assistant
+use, while an ACL2-hosted agent needs a separate `mcp-proxy` process to expose
+an HTTP endpoint.
 
 ### Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    Verified Agent (ACL2)                        │
-│  verified-agent.lisp                                            │
-│  └── Calls mcp-acl2-evaluate, mcp-acl2-admit, mcp-acl2-prove    │
+│                    ACL2 Chat Runtime                            │
+│  chat-lib.lisp                                                  │
+│  └── prepare-react-step → MCP call → complete-react-step        │
 ├─────────────────────────────────────────────────────────────────┤
 │                    MCP Client (ACL2)                            │
 │  mcp-client.lisp                                                │
 │  ├── mcp-connect (endpoint, state) → (err, conn, state)         │
 │  ├── mcp-call-tool (conn, tool, args, state) → (err, result)    │
-│  ├── mcp-acl2-evaluate (conn, code, state) → (err, result)      │
-│  ├── mcp-acl2-admit (conn, code, state) → (err, result)         │
-│  └── mcp-acl2-prove (conn, code, state) → (err, result)         │
+│  └── mcp-acl2-execute (conn, code, state) → (err, result)       │
 ├─────────────────────────────────────────────────────────────────┤
 │                    HTTP Client (ACL2)                           │
 │  http-json.lisp (wraps dexador via quicklisp)                   │
@@ -895,9 +877,11 @@ python test_acl2_mcp_client.py
 
 ---
 
-## MCP Integration (Phase 1.9 - Planned)
+## Historical Roadmap: MCP Integration (Phase 1.9)
 
-After code execution is working, add MCP tool calls for Oxigraph and Qdrant using the same HTTP/JSON-RPC pattern. The ACL2-MCP server can also be integrated for richer ACL2 interaction.
+This roadmap proposed Oxigraph and Qdrant integrations; those tools are not
+implemented here. The current optional ACL2-MCP HTTP client is documented
+above.
 
 ---
 
@@ -909,7 +893,7 @@ After code execution is working, add MCP tool calls for Oxigraph and Qdrant usin
 ├─────────────────────────────────────────────────────────────────┤
 │  LangGraph Orchestration                                        │
 │  ├── State management (mirrors ACL2 agent-state)                │
-│  ├── Tool dispatch (implements external-tool-call)              │
+│  ├── Tool dispatch (future orchestration layer)                  │
 │  └── Constraint enforcement (Z3 from extracted constraints)     │
 ├─────────────────────────────────────────────────────────────────┤
 │  MCP Tool Clients                                               │
@@ -1342,7 +1326,10 @@ ACL2's `ceiling` can cause proof difficulties with natural number bounds. Use `t
 
 ---
 
-## Changelog
+## Historical Changelog
+
+The entries below record earlier implementation claims and phases; they are
+not a statement that the current end-to-end runtime is formally verified.
 
 ### v1.6 (2025-12-31)
 - **Runtime Integration Complete (Phase 2.0)** — End-to-end working agent!

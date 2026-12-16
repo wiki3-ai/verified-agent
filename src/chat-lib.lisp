@@ -57,6 +57,15 @@ Be concise. Show your reasoning.")
     :max-context-tokens 8000   ; Context window size
     :satisfaction 0))          ; Starting satisfaction
 
+;; ACL2 execution is authorized and charged through the verified transition.
+(defconst *chat-tool-acl2-evaluate*
+  (make-tool-spec
+   :name 'acl2-evaluate
+   :required-access *access-none*
+   :requires-execute t
+   :token-cost 200
+   :time-cost 10))
+
 ;;;============================================================================
 ;;; Provider Configuration Helpers
 ;;;============================================================================
@@ -225,140 +234,79 @@ Be concise. Show your reasoning.")
 ;;; ReAct Loop Implementation
 ;;;============================================================================
 
-(defun react-loop (agent-st model-id mcp-conn max-steps state)
-  "Execute ReAct loop: LLM -> extract code -> execute -> repeat until no code block"
-  (declare (xargs :mode :program :stobjs state))
-  (if (zp max-steps)
-      (prog2$ (cw "~%[Max steps reached]~%")
-              (mv agent-st state))
-    (mv-let (err response state)
-      (llm-chat-completion model-id (get-messages agent-st) state)
-      (if err
-          (prog2$ (cw "~%LLM Error: ~s0~%" err)
-                  (mv agent-st state))
-        (let ((agent-st (add-assistant-msg response agent-st)))
-          (prog2$ (cw "~%Assistant: ~s0~%" response)
-            (mv-let (found? code)
-              (extract-code-block response)
-              (if (not found?)
-                  ;; No code block - done with this turn
-                  (mv agent-st state)
-                ;; Execute code and continue
-                (prog2$ (cw "~%[Executing: ~s0]~%" code)
-                  (mv-let (exec-err result state)
-                    (execute-acl2-code-simple code mcp-conn state)
-                    (let* ((tool-result (if exec-err
-                                            (concatenate 'string "Error: " exec-err)
-                                          result))
-                           ;; Truncate long results for display
-                           (display-result (if (> (length tool-result) 300)
-                                               (concatenate 'string 
-                                                 (subseq tool-result 0 300) "...")
-                                             tool-result))
-                           (agent-st (add-tool-result tool-result agent-st)))
-                      (prog2$ (cw "~%Result: ~s0~%" display-result)
-                        ;; Continue ReAct loop
-                        (react-loop agent-st model-id mcp-conn (1- max-steps) state)))))))))))))
-
-;; Provider-aware ReAct loop
 (defun react-loop-with-provider (agent-st provider-config mcp-conn max-steps state)
-  "Execute ReAct loop using provider config: LLM -> extract code -> execute -> repeat"
+  "Run one verified ReAct turn using a provider and optional ACL2-MCP connection."
   (declare (xargs :mode :program :stobjs state))
-  (if (zp max-steps)
+  (if (or (zp max-steps) (must-respond-p agent-st))
       (prog2$ (cw "~%[Max steps reached]~%")
               (mv agent-st state))
     (mv-let (err response state)
       (llm-chat-completion-with-provider provider-config (get-messages agent-st) state)
       (if err
           (prog2$ (cw "~%LLM Error: ~s0~%" err)
-                  (mv agent-st state))
-        (let ((agent-st (add-assistant-msg response agent-st)))
-          (prog2$ (cw "~%Assistant: ~s0~%" response)
-            (mv-let (found? code)
-              (extract-code-block response)
-              (if (not found?)
-                  ;; No code block - done with this turn
-                  (mv agent-st state)
-                ;; Execute code and continue
+                  (mv (set-error (error-kind-tool-error 'llm err) agent-st) state))
+        (mv-let (found? code)
+          (extract-code-block response)
+          (let* ((action (if found?
+                             (agent-action-tool-call 'acl2-evaluate code)
+                           (agent-action-final-answer response)))
+                 (prepared (prepare-react-step
+                            action *chat-tool-acl2-evaluate* response agent-st)))
+            (prog2$ (cw "~%Assistant: ~s0~%" response)
+              (cond
+               ((has-error-p prepared)
+                (prog2$ (cw "~%Tool call blocked by verified permission or budget checks.~%")
+                        (mv prepared state)))
+               ((not found?)
+                (mv prepared state))
+               (t
                 (prog2$ (cw "~%[Executing: ~s0]~%" code)
                   (mv-let (exec-err result state)
                     (execute-acl2-code-simple code mcp-conn state)
                     (let* ((tool-result (if exec-err
                                             (concatenate 'string "Error: " exec-err)
                                           result))
-                           ;; Truncate long results for display
+                           (new-agent (complete-react-step action tool-result prepared))
                            (display-result (if (> (length tool-result) 300)
-                                               (concatenate 'string 
-                                                 (subseq tool-result 0 300) "...")
-                                             tool-result))
-                           (agent-st (add-tool-result tool-result agent-st)))
+                                               (concatenate 'string
+                                                            (subseq tool-result 0 300) "...")
+                                             tool-result)))
                       (prog2$ (cw "~%Result: ~s0~%" display-result)
-                        ;; Continue ReAct loop
-                        (react-loop-with-provider agent-st provider-config mcp-conn 
-                                                  (1- max-steps) state)))))))))))))
+                        (react-loop-with-provider
+                         new-agent provider-config mcp-conn (1- max-steps) state))))))))))))))
+
+(defun reset-agent-turn (agent-st)
+  "Reset per-turn control state while preserving conversation and budgets."
+  (change-agent-state agent-st
+                      :step-counter 0
+                      :done nil
+                      :error-state (error-kind-none)))
+
+(defun react-loop (agent-st model-id mcp-conn max-steps state)
+  "Run the verified ReAct loop using the local OpenAI-compatible provider."
+  (declare (xargs :mode :program :stobjs state))
+  (react-loop-with-provider agent-st
+                           (make-local-provider-config model-id)
+                           mcp-conn max-steps state))
 
 (defun chat-turn (user-msg agent-st model-id mcp-conn state)
   "Execute one chat turn with ReAct: add user message, run ReAct loop"
   (declare (xargs :mode :program :stobjs state))
-  (let ((st-with-user (add-user-msg user-msg agent-st)))
-    (react-loop st-with-user model-id mcp-conn 5 state)))
+  (let* ((turn-state (reset-agent-turn agent-st))
+         (st-with-user (add-user-msg user-msg turn-state)))
+    (react-loop st-with-user model-id mcp-conn
+                (agent-state->max-steps st-with-user) state)))
 
 ;; Provider-aware chat turn
 (defun chat-turn-with-provider (user-msg agent-st provider-config mcp-conn state)
   "Execute one chat turn with provider config: add user message, run ReAct loop"
   (declare (xargs :mode :program :stobjs state))
-  (let ((st-with-user (add-user-msg user-msg agent-st)))
-    (react-loop-with-provider st-with-user provider-config mcp-conn 5 state)))
+  (let* ((turn-state (reset-agent-turn agent-st))
+         (st-with-user (add-user-msg user-msg turn-state)))
+    (react-loop-with-provider st-with-user provider-config mcp-conn
+                              (agent-state->max-steps st-with-user) state)))
 
 ;;;============================================================================
-;;; Completions API ReAct Loop (for Codex models)
-;;;============================================================================
-
-;; Completions-aware ReAct loop for models like Codex that use /v1/completions
-(defun react-loop-with-completions (agent-st provider-config mcp-conn max-steps max-tokens state)
-  "Execute ReAct loop using completions API: LLM -> extract code -> execute -> repeat.
-   For Codex and other models that use /v1/completions instead of chat API."
-  (declare (xargs :mode :program :stobjs state))
-  (if (zp max-steps)
-      (prog2$ (cw "~%[Max steps reached]~%")
-              (mv agent-st state))
-    (mv-let (err response state)
-      (llm-completions-with-provider provider-config (get-messages agent-st) max-tokens state)
-      (if err
-          (prog2$ (cw "~%LLM Error: ~s0~%" err)
-                  (mv agent-st state))
-        (let ((agent-st (add-assistant-msg response agent-st)))
-          (prog2$ (cw "~%Assistant: ~s0~%" response)
-            (mv-let (found? code)
-              (extract-code-block response)
-              (if (not found?)
-                  ;; No code block - done with this turn
-                  (mv agent-st state)
-                ;; Execute code and continue
-                (prog2$ (cw "~%[Executing: ~s0]~%" code)
-                  (mv-let (exec-err result state)
-                    (execute-acl2-code-simple code mcp-conn state)
-                    (let* ((tool-result (if exec-err
-                                            (concatenate 'string "Error: " exec-err)
-                                          result))
-                           ;; Truncate long results for display
-                           (display-result (if (> (length tool-result) 300)
-                                               (concatenate 'string 
-                                                 (subseq tool-result 0 300) "...")
-                                             tool-result))
-                           (agent-st (add-tool-result tool-result agent-st)))
-                      (prog2$ (cw "~%Result: ~s0~%" display-result)
-                        ;; Continue ReAct loop
-                        (react-loop-with-completions agent-st provider-config mcp-conn 
-                                                     (1- max-steps) max-tokens state)))))))))))))
-
-;; Completions-aware chat turn
-(defun chat-turn-with-completions (user-msg agent-st provider-config mcp-conn max-tokens state)
-  "Execute one chat turn with completions API: add user message, run ReAct loop"
-  (declare (xargs :mode :program :stobjs state))
-  (let ((st-with-user (add-user-msg user-msg agent-st)))
-    (react-loop-with-completions st-with-user provider-config mcp-conn 5 max-tokens state)))
-
 ;;;============================================================================
 ;;; Input Reading
 ;;;============================================================================
@@ -474,59 +422,6 @@ Be concise. Show your reasoning.")
                                 (cw "Warning: No persistent ACL2 session (slower mode).~%"))
                         (interactive-chat-loop-with-provider-aux 
                          agent-st provider-config mcp-conn state)))))))))))))
-
-;; Completions-aware interactive chat loop helper (for Codex models)
-(defun interactive-chat-loop-with-completions-aux (agent-st provider-config max-tokens mcp-conn state)
-  "Helper for interactive chat loop with completions API and code execution."
-  (declare (xargs :mode :program :stobjs state))
-  (prog2$ (cw "~%You: ")
-    (mv-let (input state)
-      (read-line-from-user state)
-      (if (or (null input)
-              (equal input "/exit")
-              (equal input "/quit"))
-          (prog2$ (cw "~%Goodbye!~%")
-                  (mv agent-st state))
-        (mv-let (new-agent state)
-          (chat-turn-with-completions input agent-st provider-config mcp-conn max-tokens state)
-          (interactive-chat-loop-with-completions-aux new-agent provider-config max-tokens mcp-conn state))))))
-
-;; Completions-aware interactive chat loop (for Codex models)
-(defun interactive-chat-loop-with-completions (agent-st provider-config max-tokens state)
-  "Run an interactive ReAct chat loop using completions API (for Codex models).
-   Type /exit to quit.
-   
-   Example usage with OpenAI Codex:
-     (interactive-chat-loop-with-completions
-       *initial-chat-state*
-       (make-openai-provider-config \"sk-...\" \"gpt-5.1-codex\")
-       2048  ; max tokens
-       state)"
-  (declare (xargs :mode :program :stobjs state))
-  (let ((provider-name (llm-provider-to-string 
-                        (llm-provider-config->provider provider-config)))
-        (model-name (llm-provider-config->model provider-config)))
-    (prog2$ (cw "~%========================================~%")
-      (prog2$ (cw "Interactive ReAct Chat with ~s0 (Completions API)~%" (string-upcase provider-name))
-        (prog2$ (cw "Model: ~s0~%" model-name)
-          (prog2$ (cw "Max tokens: ~x0~%" max-tokens)
-            (prog2$ (cw "(type /exit to quit)~%")
-              (prog2$ (cw "========================================~%")
-                (prog2$ (cw "~%Connecting to MCP server...~%")
-                  (mv-let (mcp-err mcp-conn state)
-                    (mcp-connect *mcp-default-endpoint* state)
-                    (if mcp-err
-                        (prog2$ (cw "MCP connection failed: ~s0~%" mcp-err)
-                          (prog2$ (cw "Code execution disabled.~%")
-                            (interactive-chat-loop-with-completions-aux 
-                             agent-st provider-config max-tokens nil state)))
-                      (prog2$ (cw "MCP connected.~%")
-                        (prog2$ (if (mcp-connection-has-acl2-session-p mcp-conn)
-                                    (cw "ACL2 session: ~s0~%" 
-                                        (mcp-connection->acl2-session-id mcp-conn))
-                                  (cw "Warning: No persistent ACL2 session (slower mode).~%"))
-                          (interactive-chat-loop-with-completions-aux 
-                           agent-st provider-config max-tokens mcp-conn state))))))))))))))
 
 ;;;============================================================================
 ;;; Session State Setup
