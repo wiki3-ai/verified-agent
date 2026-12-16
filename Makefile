@@ -113,13 +113,24 @@ check-community-books:
 		echo "Some books need certification. Run: make cert-community-books"; \
 	fi
 
-# Run Python tests for acl2-mcp
+# Run Python tests for acl2-mcp (needs ACL2 set for the acl2-marked tests)
 test:
 	cd acl2-mcp && python -m pytest -v
 
-# Install Python dependencies
+# Install Python dependencies (builds parinfer and bundles the ACL2 Jupyter kernel)
 install-deps:
-	pip install -e acl2-mcp
+	pip install -e 'acl2-mcp[dev]'
+
+# Install the ACL2 Jupyter kernelspec + parinfer library used by acl2-mcp
+install-mcp-kernel:
+	acl2-mcp-install
+
+# Install mcp-proxy in its own venv: mcp-proxy pins mcp<2 while acl2-mcp
+# needs mcp>=2.3, so the two packages cannot share a virtualenv
+install-mcp-proxy:
+	python3 -m venv .venv-mcp-proxy
+	.venv-mcp-proxy/bin/pip install --quiet --upgrade pip
+	.venv-mcp-proxy/bin/pip install --quiet mcp-proxy
 
 # =============================================================================
 # ACL2 Bridge SBCL Port (from PR #1882)

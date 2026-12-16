@@ -21,7 +21,7 @@
     },
     "remoteEnv": {
         "VIRTUAL_ENV": "${containerWorkspaceFolder}/.venv",
-        "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerEnv:HOME}/.cargo/bin:${containerEnv:PATH}"
+        "PATH": "${containerWorkspaceFolder}/.venv/bin:${containerWorkspaceFolder}/.venv-mcp-proxy/bin:${containerEnv:HOME}/.cargo/bin:${containerEnv:PATH}"
     },
     "postCreateCommand": ".devcontainer/post-create.sh ${containerWorkspaceFolder}",
     "postStartCommand": "grep -q 'source.*\\.venv/bin/activate' ~/.bashrc || echo 'source ${containerWorkspaceFolder}/.venv/bin/activate' >> ~/.bashrc",
@@ -47,6 +47,8 @@
                             "ACL2_HOME": "/home/acl2",
                             "ACL2_SYSTEM_BOOKS": "/home/acl2/books",
                             "ACL2": "/opt/acl2/bin/saved_acl2",
+                            "ACL2_CUSTOMIZATION": "NONE",
+                            "LISP": "sbcl",
                             "SBCL_USER_ARGS": "--noinform",
                             "VIRTUAL_ENV": "${containerWorkspaceFolder}/.venv",
                             "PATH": "${containerWorkspaceFolder}/.venv/bin:/opt/acl2/bin:/opt/conda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"

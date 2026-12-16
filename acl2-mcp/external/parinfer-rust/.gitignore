@@ -1,0 +1,7 @@
+/bin/
+/target/
+/node_modules/
+**/*.rs.bk
+/result
+/result-*
+/.direnv

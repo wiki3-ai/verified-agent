@@ -215,11 +215,22 @@ rm -f src/*.cert src/*.cert.out src/*.lx64fsl && cert.pl src/verified-agent.lisp
 
 ## Testing with acl2-mcp
 
-```bash
-# Start mcp-proxy (required for tests)
-mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
+The vendored `acl2-mcp/` is the upstream package (from jimwhite/acl2-mcp, the
+`acl2-mcp` submodule of acl2-jupyter's `context/` directory). It runs ACL2
+through the ACL2 Jupyter kernel and bundles the kernel sources plus
+parinfer-rust, so the kernelspec must be provisioned once:
 
-# Use MCP tools for interactive testing
+```bash
+# Install the package (builds parinfer) and provision the kernelspec
+pip install -e 'acl2-mcp[dev]'
+acl2-mcp-install
+
+# Run the MCP server test suite
+cd acl2-mcp && python -m pytest
+
+# Install mcp-proxy (pins mcp<2, so keep it in its own venv) and start it
+python3 -m venv .venv-mcp-proxy && .venv-mcp-proxy/bin/pip install mcp-proxy
+.venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
 ```
 
 ```lisp
@@ -228,6 +239,12 @@ mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
 (mcp-acl2-admit conn "(defun foo (x) x)")    ; test without saving
 (mcp-acl2-prove conn "(defthm ...)")         ; prove theorem
 ```
+
+Newer server tools (19 total) include `parinfer`, `query_event`,
+`verify_guards`, `include_book`, `undo`, `save_checkpoint`,
+`restore_checkpoint`, `get_world_state`, and `export_session_code`. The
+server sets MCP `isError` on failures; `src/mcp-client-raw.lsp` maps that to
+the ACL2 client's error string.
 
 ## Parinfer Integration
 

@@ -183,12 +183,24 @@
             (let* ((error-pairs (mcp-json-get-object-pairs error-val))
                    (msg (mcp-json-lookup "message" error-pairs)))
               (cons (if (stringp msg) msg "Unknown MCP error") "")))
-           ;; Success - extract content from result object
+           ;; Success - extract content from result object.
+           ;; The new acl2-mcp sets "isError": true on tool failures (failed
+           ;; proofs, ACL2 errors, validation errors) and puts the ACL2
+           ;; transcript in the content; surface that content as the error
+           ;; string so callers treat it as a failure.
            ((and result-val (consp result-val) (eq (car result-val) :object))
             (let* ((result-pairs (mcp-json-get-object-pairs result-val))
                    (content-val (mcp-json-lookup "content" result-pairs))
-                   (text (mcp-extract-text-content content-val)))
-              (cons nil (if (stringp text) text ""))))
+                   (is-error-val (mcp-json-lookup "isError" result-pairs))
+                   ;; Kestrel's JSON parser represents JSON true as :TRUE
+                   (text (mcp-extract-text-content content-val))
+                   (text (if (stringp text) text "")))
+              (if (eq is-error-val :true)
+                  (cons (if (> (length text) 0)
+                            text
+                          "MCP tool reported an error")
+                        "")
+                (cons nil text))))
            ;; No result or error - might be direct text
            (t
             (cons "MCP response missing result and error" ""))))))))

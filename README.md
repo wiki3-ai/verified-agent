@@ -104,10 +104,25 @@ cert.pl verified-agent.lisp
 ```
 
 ### 3. Start acl2-mcp
+
+The dev container installs the `acl2-mcp` package (which builds the bundled
+parinfer library) and provisions the ACL2 Jupyter kernelspec on first use.
+To do it manually:
+
 ```bash
-pip install mcp-proxy
-mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
+pip install -e 'acl2-mcp[dev]'
+acl2-mcp-install                       # installs the ACL2 Jupyter kernelspec
+
+# mcp-proxy pins mcp<2 while acl2-mcp needs mcp>=2.3, so keep it in its own venv
+python3 -m venv .venv-mcp-proxy
+.venv-mcp-proxy/bin/pip install mcp-proxy
+.venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
 ```
+
+`acl2-mcp` now runs ACL2 through the ACL2 Jupyter kernel, so the kernelspec
+must be installed (`acl2-mcp-install` does this from the bundled kernel
+sources). Set `ACL2` and `ACL2_SYSTEM_BOOKS` if they are not already in the
+environment.
 
 ### 4. Run Interactive Demo (requires LM Studio)
 
@@ -180,11 +195,17 @@ verified-agent/
 │   ├── chat-demo.lisp          # Interactive demo (local LLM)
 │   ├── chat-openai.lisp        # Interactive demo (OpenAI cloud)
 │   └── Verified_Agent_Spec.md  # Full specification
-├── acl2-mcp/                   # Python MCP server
+├── acl2-mcp/                   # Python MCP server (updated upstream)
 │   ├── acl2_mcp/
 │   │   ├── __init__.py
-│   │   └── server.py           # MCP server (15 tools for ACL2)
+│   │   ├── server.py           # MCP server (19 tools for ACL2)
+│   │   ├── kernel_backend.py   # Jupyter-kernel transport for ACL2
+│   │   └── provision.py        # parinfer build + kernelspec provisioning
+│   ├── external/               # Vendored kernel sources + parinfer-rust
+│   ├── tests/                  # Server test suite
 │   ├── pyproject.toml
+│   ├── setup.py
+│   ├── MANIFEST.in
 │   ├── README.md
 │   ├── LICENSE
 │   └── SECURITY.md
@@ -316,8 +337,11 @@ cd acl2-mcp && python -m pytest
 ### Starting MCP Server for Testing
 
 ```bash
-# Via mcp-proxy for HTTP transport
-mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
+# Provision parinfer + kernelspec once
+acl2-mcp-install
+
+# Via mcp-proxy for HTTP transport (proxy lives in its own venv, see above)
+.venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
 ```
 
 ## Design Philosophy

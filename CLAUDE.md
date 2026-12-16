@@ -29,6 +29,15 @@ acl2
 # Install parinfer for fixing LLM code
 make install-parinfer
 make test-parinfer
+
+# Install/update the acl2-mcp package and its ACL2 Jupyter kernelspec
+make install-deps
+make install-mcp-kernel
+make test
+
+# Start the MCP server over HTTP for the ACL2 mcp-client book
+# (mcp-proxy pins mcp<2, so it lives in .venv-mcp-proxy)
+.venv-mcp-proxy/bin/mcp-proxy acl2-mcp --transport streamablehttp --port 8000 --pass-environment
 ```
 
 ### LLM Provider Configuration
@@ -47,9 +56,18 @@ make test-parinfer
 - **Source code**: `src/`
 - **Main agent**: `src/verified-agent.lisp`
 - **Parinfer fixer**: `src/parinfer-fixer.lisp`
-- **MCP server**: `acl2-mcp/acl2_mcp/server.py`
+- **MCP server**: `acl2-mcp/acl2_mcp/server.py` (19 tools, Jupyter-kernel transport)
 - **Spec**: `src/Verified_Agent_Spec.md`
 - **Copilot instructions**: `.github/copilot-instructions.md`
+
+### acl2-mcp Notes
+- Vendored from https://github.com/jimwhite/acl2-mcp (the `acl2-mcp`
+  submodule of https://github.com/jimwhite/acl2-jupyter/tree/main/context).
+- Runs ACL2 through the ACL2 Jupyter kernel (`acl2_mcp/kernel_backend.py`);
+  run `acl2-mcp-install` once to provision the `acl2`/`acl2-sbcl` kernelspec.
+- `pip install -e 'acl2-mcp[dev]'` builds the bundled parinfer-rust library.
+- Tool results set MCP `isError` on failures; `mcp-client-raw.lsp` maps that
+  to the ACL2 client's error string.
 
 ### Proven Properties
 1. `permission-safety` - Can't invoke tools without permission

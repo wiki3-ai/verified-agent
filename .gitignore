@@ -26,6 +26,7 @@ wheels/
 
 # Virtual environments
 .venv/
+.venv-mcp-proxy/
 venv/
 ENV/
 env/
@@ -47,6 +48,10 @@ yarn-error.log*
 
 # Downloaded browser binaries (Playwright / Marp)
 acl2-trustworthy-ai/chrome/
+
+# Vendored acl2-mcp sources (its submodule content is checked in directly,
+# so do not let the generic dist/ rule hide parinfer-rust's dist/ folder)
+!acl2-mcp/external/parinfer-rust/dist/
 
 # IDE
 .vscode/

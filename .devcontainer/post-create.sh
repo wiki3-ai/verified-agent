@@ -4,22 +4,13 @@
 set -e
 
 WORKSPACE_FOLDER="${1:-/workspaces/verified-agent}"
+VENV="${WORKSPACE_FOLDER}/.venv"
 
 echo "=== Setting up ACL2 Verified Agent devcontainer ==="
 
-# --- Python virtual environment ---
-echo ""
-echo "Setting up Python virtual environment..."
-if [ ! -d "${WORKSPACE_FOLDER}/.venv" ]; then
-    python3 -m venv "${WORKSPACE_FOLDER}/.venv"
-    "${WORKSPACE_FOLDER}/.venv/bin/pip" install --upgrade pip
-    "${WORKSPACE_FOLDER}/.venv/bin/pip" install -e "${WORKSPACE_FOLDER}/acl2-mcp"
-    echo "✓ Python venv created and acl2-mcp installed"
-else
-    echo "✓ Python venv already exists"
-fi
-
 # --- Rust toolchain ---
+# The acl2-mcp package build compiles the vendored parinfer-rust library, so
+# Rust has to be available before `pip install`.
 echo ""
 echo "Setting up Rust toolchain..."
 if [ ! -f "$HOME/.cargo/env" ]; then
@@ -33,15 +24,58 @@ fi
 # Source cargo environment for this script
 . "$HOME/.cargo/env"
 
-# --- parinfer-rust ---
+# --- Python virtual environment + acl2-mcp ---
 echo ""
-echo "Setting up parinfer-rust..."
+echo "Setting up Python virtual environment..."
+if [ ! -d "${VENV}" ]; then
+    python3 -m venv "${VENV}"
+    echo "✓ Python venv created"
+fi
+"${VENV}/bin/pip" install --upgrade pip
+# acl2-mcp bundles the ACL2 Jupyter kernel sources and builds
+# libparinfer_rust during install; dev extras provide pytest/mypy.
+"${VENV}/bin/pip" install -e "${WORKSPACE_FOLDER}/acl2-mcp[dev]"
+echo "✓ acl2-mcp installed"
+
+# --- parinfer-rust CLI ---
+# The ACL2-side parinfer-fixer.lisp shells out to the parinfer-rust executable.
+echo ""
+echo "Setting up parinfer-rust CLI..."
 if command -v parinfer-rust >/dev/null 2>&1; then
     echo "✓ parinfer-rust already installed"
 else
     echo "Installing parinfer-rust from GitHub..."
     cargo install --git https://github.com/eraserhd/parinfer-rust
     echo "✓ parinfer-rust installed"
+fi
+
+# --- mcp-proxy (separate venv) ---
+# acl2-mcp needs mcp>=2.3, while mcp-proxy pins mcp<2, so the proxy lives in
+# its own virtualenv. It only speaks stdio to `acl2-mcp` (found on PATH), so
+# the two environments do not need to share packages.
+echo ""
+echo "Setting up mcp-proxy..."
+if [ ! -d "${WORKSPACE_FOLDER}/.venv-mcp-proxy" ]; then
+    python3 -m venv "${WORKSPACE_FOLDER}/.venv-mcp-proxy"
+fi
+"${WORKSPACE_FOLDER}/.venv-mcp-proxy/bin/pip" install --quiet --upgrade pip
+"${WORKSPACE_FOLDER}/.venv-mcp-proxy/bin/pip" install --quiet mcp-proxy
+echo "✓ mcp-proxy installed in ${WORKSPACE_FOLDER}/.venv-mcp-proxy"
+
+# --- ACL2 Jupyter kernelspec for acl2-mcp ---
+# The MCP server drives ACL2 through the ACL2 Jupyter kernel. Provision the
+# kernelspec (and confirm the bundled parinfer library is present) once.
+echo ""
+echo "Provisioning ACL2 MCP kernelspec..."
+export ACL2="${ACL2:-/home/acl2/saved_acl2}"
+export ACL2_HOME="${ACL2_HOME:-/home/acl2}"
+export ACL2_SYSTEM_BOOKS="${ACL2_SYSTEM_BOOKS:-/home/acl2/books}"
+export ACL2_CUSTOMIZATION="${ACL2_CUSTOMIZATION:-NONE}"
+if [ -x "${ACL2}" ] && [ -d "${ACL2_SYSTEM_BOOKS}" ]; then
+    "${VENV}/bin/acl2-mcp-install" || \
+        echo "Warning: acl2-mcp-install failed; the server will retry on first use"
+else
+    echo "Warning: ACL2 not found at ${ACL2}; skipping kernelspec provisioning"
 fi
 
 # --- Add cargo to bashrc if not present ---
