@@ -19,16 +19,6 @@
 ; (depends-on "http-json-raw.lsp")
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; Helper: state preservation theorem for oracle reads
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-(local
- (defthm state-p1-of-read-acl2-oracle
-   (implies (state-p1 state)
-            (state-p1 (mv-nth 2 (read-acl2-oracle state))))
-   :hints (("Goal" :in-theory (enable read-acl2-oracle)))))
-
-;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; post-json: HTTP POST with JSON string body
 ;;
 ;; This is the logical specification. The raw Lisp implementation in

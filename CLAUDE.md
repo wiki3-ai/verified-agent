@@ -37,6 +37,9 @@ acl2
 (ld "chat-openai.lisp")
 (chat-openai state)
 
+# Refresh and execute notebooks after source changes
+make notebooks
+
 # Install parinfer for fixing LLM code
 make install-parinfer
 make test-parinfer

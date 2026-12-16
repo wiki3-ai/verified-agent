@@ -9,36 +9,27 @@ Scripts to convert ACL2/Common Lisp `.lisp` files into Jupyter `.ipynb` notebook
 The easiest way to keep notebooks up-to-date is using the Makefile in the project root:
 
 ```bash
-# Convert all out-of-date notebooks
+# Certify books, convert changed notebooks, and execute them
+make notebooks
+
+# Certify ACL2 books and refresh notebooks
 make
 
-# Certify all out-of-date ACL2 books
+# Certify all ACL2 books only
 make certify
 
-# Check which notebooks need updating
-make check
-
-# Check which books need certification
-make check-cert
-
-# Show status of all notebooks
-make list
-
-# Build a specific notebook
-make experiments/lists/experiment-02-higher-order.ipynb
-
-# Certify a specific book
-make experiments/lists/experiment-02-higher-order.cert
+# Re-execute all existing notebooks without regenerating them
+make execute-notebooks
 
 # See all available targets
 make help
 ```
 
 The Makefile automatically:
-- Only rebuilds notebooks when the `.lisp` file is newer than the `.ipynb` file
-- Only recertifies books when the `.lisp` file is newer than the `.cert` file
-- Tracks dependencies on the converter script and included books
-- Skips files in `.ipynb_checkpoints/` directories
+- Certifies books before executing notebooks so `include-book` uses fresh certificates
+- Rebuilds notebooks when the `.lisp` file, converter, or execution script changes
+- Executes each generated notebook in place with `nbclient` using its kernelspec
+- Tracks dependencies on the converter and execution scripts
 
 ### Direct SBCL Script Usage (Recommended)
 

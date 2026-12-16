@@ -466,13 +466,16 @@
            (tool-permitted-p tool st))
   :hints (("Goal" :in-theory (enable can-invoke-tool-p))))
 
-;; Theorem: budgets remain non-negative after deduction
+;; Theorem: budgets remain non-negative after deduction.  This is already
+;; guaranteed by the agent-state field types, so keep it as a named fact
+;; without generating redundant rewrite rules.
 (defthm budget-bounds-after-deduct
   (implies (and (tool-spec-p tool)
                 (agent-state-p st))
            (and (natp (agent-state->token-budget (deduct-tool-cost tool st)))
                 (natp (agent-state->time-budget (deduct-tool-cost tool st)))))
-  :hints (("Goal" :in-theory (enable deduct-tool-cost))))
+  :hints (("Goal" :in-theory (enable deduct-tool-cost)))
+  :rule-classes nil)
 
 ;; Exact post-deduction budgets: saturating subtraction never has another case.
 (defthm deduct-tool-cost-token-budget
@@ -515,7 +518,8 @@
                           (tool-spec->time-cost tool)))))
   :hints (("Goal" :in-theory (enable deduct-tool-cost
                                       can-invoke-tool-p
-                                      tool-budget-sufficient-p))))
+                                      tool-budget-sufficient-p)))
+  :rule-classes nil)
 
 ;; Full characterization of authorization.
 (defthm can-invoke-tool-p-iff

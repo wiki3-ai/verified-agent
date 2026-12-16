@@ -135,6 +135,11 @@ The dev container also links the image's `acl2-language` VS Code extension
 the ACL2 events notebook renderer. Generated notebooks target the `acl2-sbcl`
 kernelspec provisioned above (and `common-lisp_sbcl` for Common Lisp).
 
+`make notebooks` converts changed `.lisp` files to notebooks and executes them
+in place with `nbclient`, so saved outputs always match the current source.
+Use `make execute-notebooks` to re-run existing notebooks without regenerating
+them.
+
 > The ACL2-side client (`src/mcp-client.lisp`, for an ACL2 agent that calls
 > MCP itself) speaks Streamable HTTP. If you want to try that, put `mcp-proxy`
 > in front of the stdio server (it pins `mcp<2`, so use a separate venv):

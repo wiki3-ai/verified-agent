@@ -355,21 +355,6 @@
                    (+ (length a) (length b))))
    :hints (("Goal" :in-theory (enable str::fast-string-append string-append)))))
 
-(local
- (defthm length-of-subseq-from-zero
-   (implies (and (stringp s)
-                 (natp n)
-                 (<= n (length s)))
-            (equal (length (subseq s 0 n)) n))))
-
-(local
- (defthm length-of-subseq-tail
-   (implies (and (stringp s)
-                 (natp n)
-                 (<= n (length s)))
-            (equal (length (subseq s (nfix (- (length s) n)) (length s)))
-                   n))))
-
 ;; Theorem: truncate-output never returns more than max-chars characters
 (defthm truncate-output-length-bound
   (implies (and (stringp output)
@@ -378,9 +363,7 @@
                max-chars))
   :hints (("Goal" :in-theory (e/d (truncate-output
                                    len-of-str-cat-2
-                                   output-elision-marker-length
-                                   length-of-subseq-from-zero
-                                   length-of-subseq-tail)
+                                   output-elision-marker-length)
                                   (length
                                    str::fast-string-append
                                    string-append)))))

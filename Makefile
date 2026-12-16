@@ -1,11 +1,13 @@
 # Makefile for ACL2 Verified Agent
 # Includes ACL2 book certification and Jupyter notebook generation
 
-.PHONY: all clean cert test notebooks clean-notebooks
+.PHONY: all clean cert test notebooks execute-notebooks clean-notebooks certify-src
 
-# Path to the converter script
+# Path to the converter and notebook execution scripts
 CONVERTER_SCRIPT := utils/lisp-to-ipynb.lisp
+NOTEBOOK_EXECUTOR := utils/execute_notebooks.py
 CONVERTER := sbcl --script $(CONVERTER_SCRIPT) --acl2
+PYTHON ?= python
 
 # Find all .lisp files in src directory
 LISP_FILES := $(wildcard src/*.lisp)
@@ -13,8 +15,8 @@ LISP_FILES := $(wildcard src/*.lisp)
 # Generate corresponding .ipynb targets
 NOTEBOOKS := $(LISP_FILES:.lisp=.ipynb)
 
-# Default target: certify all books
-all: certify
+# Default target: certify all books and refresh notebooks
+all: certify notebooks
 
 # Certify ACL2 books
 certify: certify-community-books certify-src 
@@ -23,8 +25,14 @@ certify: certify-community-books certify-src
 certify-src:
 	cert.pl $(LISP_FILES)
 
-# Generate Jupyter notebooks from .lisp files
-notebooks: $(NOTEBOOKS)
+# Generate changed notebooks, then execute all notebooks against fresh certificates
+notebooks: certify-src $(NOTEBOOKS)
+	@echo "Executing notebooks..."
+	$(PYTHON) $(NOTEBOOK_EXECUTOR) $(NOTEBOOKS)
+
+# Re-execute existing notebooks without regenerating them
+execute-notebooks:
+	$(PYTHON) $(NOTEBOOK_EXECUTOR) $(NOTEBOOKS)
 
 # Pattern rule: how to build a .ipynb from a .lisp
 %.ipynb: %.lisp $(CONVERTER_SCRIPT)
@@ -173,9 +181,10 @@ cargo-run:
 # Help
 help:
 	@echo "Available targets:"
-	@echo "  all                   - Certify community books and src/ books"
+	@echo "  all                   - Certify books and generate/execute notebooks"
 	@echo "  certify               - Certify community books and src/ books"
 	@echo "  certify-src           - Certify books in src/ directory"
+	@echo "  execute-notebooks     - Re-execute all existing notebooks"
 	@echo "  certify-community-books - Certify required ACL2 community books"
 	@echo "  check-community-books - Check which community books are certified"
 	@echo "  notebooks             - Generate Jupyter notebooks from .lisp files"
