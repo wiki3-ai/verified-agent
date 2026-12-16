@@ -38,10 +38,18 @@
 (defconst *output-head-chars* 5000)
 (defconst *output-tail-chars* 5000)
 (defconst *output-max-chars* 10000)
+(defconst *output-elision-marker* "[...]")
 
 ;;;============================================================================
 ;;; Part 3: Character and Token Estimation
 ;;;============================================================================
+
+;; Tokens available after reserving the response safety margin.
+(define available-tokens ((max-tokens natp))
+  :returns (available natp)
+  (if (> (nfix max-tokens) *context-safety-margin*)
+      (- (nfix max-tokens) *context-safety-margin*)
+    0))
 
 ;; Estimate tokens from character count 
 ;; Uses nfix to ensure natp return, and truncate for integer division
@@ -86,19 +94,15 @@
        (new-chars (message-char-length new-msg))
        (total-chars (+ current-chars new-chars))
        (total-tokens (estimate-tokens total-chars))
-       (available (if (> max-tokens *context-safety-margin*)
-                      (- max-tokens *context-safety-margin*)
-                    0)))
-    (< total-tokens available)))
+       (available (available-tokens max-tokens)))
+    (<= total-tokens available)))
 
 ;; Check if messages fit within token limit
 (define messages-fit-p ((msgs chat-message-list-p)
                         (max-tokens natp))
   :returns (fits booleanp)
   (b* ((total-tokens (messages-token-estimate msgs))
-       (available (if (> max-tokens *context-safety-margin*)
-                      (- max-tokens *context-safety-margin*)
-                    0)))
+       (available (available-tokens max-tokens)))
     (<= total-tokens available)))
 
 ;; Calculate remaining token capacity
@@ -106,9 +110,7 @@
                           (max-tokens natp))
   :returns (remaining natp)
   (b* ((used-tokens (messages-token-estimate msgs))
-       (available (if (> max-tokens *context-safety-margin*)
-                      (- max-tokens *context-safety-margin*)
-                    0)))
+       (available (available-tokens max-tokens)))
     (nfix (- available used-tokens))))
 
 ;;;============================================================================
@@ -145,6 +147,13 @@
 ;;; Part 6: Truncation Strategies
 ;;;============================================================================
 
+;; Helper: append preserves chat-message-list-p (by induction on first arg)
+(defthm chat-message-list-p-of-append
+  (implies (and (chat-message-list-p x)
+                (chat-message-list-p y))
+           (chat-message-list-p (append x y)))
+  :hints (("Goal" :in-theory (enable append chat-message-list-p))))
+
 ;; Drop oldest messages until list fits in token budget
 ;; Note: This preserves order - oldest are dropped first
 (define drop-oldest-until-fit ((msgs chat-message-list-p)
@@ -159,6 +168,27 @@
         ;; Drop oldest (first) and try again
         (drop-oldest-until-fit (cdr msgs) max-tokens)))))
 
+;; Drop oldest non-system messages while checking that the system message and
+;; the retained messages together fit.  This avoids having to split the token
+;; budget across two separate ceiling estimates and accounts for the safety
+;; margin exactly once.
+(define trim-conversation-to-fit
+  ((sys-msg (or (null sys-msg) (chat-message-p sys-msg)))
+   (msgs chat-message-list-p)
+   (max-tokens natp))
+  :returns (truncated chat-message-list-p)
+  :measure (len msgs)
+  :guard-hints (("Goal" :in-theory (enable chat-message-list-p-of-append)))
+  (b* ((msgs (chat-message-list-fix msgs))
+       (sys-msg (if sys-msg (chat-message-fix sys-msg) nil))
+       (sys-msgs (if sys-msg (list sys-msg) nil))
+       (candidate (append sys-msgs msgs)))
+    (if (endp msgs)
+        sys-msgs
+      (if (messages-fit-p candidate max-tokens)
+          candidate
+        (trim-conversation-to-fit sys-msg (cdr msgs) max-tokens)))))
+
 ;; Truncate conversation keeping system prompt + most recent messages
 ;; Strategy: If first message is system, preserve it and truncate the rest
 (define truncate-to-fit ((msgs chat-message-list-p)
@@ -168,81 +198,40 @@
                                             first-is-system-p)))
   (b* ((sys-msg (extract-system-message msgs))
        (rest-msgs (non-system-messages msgs)))
-    (if sys-msg
-        ;; Have system prompt - calculate remaining budget for conversation
-        (b* ((sys-tokens (messages-token-estimate (list sys-msg)))
-             ;; max-tokens - sys-tokens - safety-margin
-             (rest-budget (nfix (- (nfix (- max-tokens sys-tokens)) 
-                                   *context-safety-margin*)))
-             (trimmed-rest (drop-oldest-until-fit rest-msgs rest-budget)))
-          (cons (chat-message-fix sys-msg) trimmed-rest))
-      ;; No system prompt - just truncate everything
-      (drop-oldest-until-fit msgs max-tokens))))
-
-;; Helper: nthcdr preserves chat-message-list-p
-(defthm chat-message-list-p-of-nthcdr
-  (implies (chat-message-list-p msgs)
-           (chat-message-list-p (nthcdr n msgs)))
-  :hints (("Goal" :in-theory (enable nthcdr))))
-
-;; Keep only the most recent N messages (plus system prompt if present)
-(define keep-recent-n ((msgs chat-message-list-p)
-                       (n natp))
-  :returns (recent chat-message-list-p)
-  :guard-hints (("Goal" :in-theory (enable extract-system-message
-                                            first-is-system-p)))
-  (b* ((sys-msg (extract-system-message msgs))
-       (rest-msgs (non-system-messages msgs))
-       (rest-len (len rest-msgs))
-       (skip-count (if (> rest-len n) (- rest-len n) 0))
-       (recent-rest (chat-message-list-fix (nthcdr skip-count rest-msgs))))
-    (if sys-msg
-        (cons (chat-message-fix sys-msg) recent-rest)
-      recent-rest)))
+    (trim-conversation-to-fit sys-msg rest-msgs max-tokens)))
 
 ;;;============================================================================
 ;;; Part 7: Tool Output Truncation (Head + Tail Strategy)
 ;;;============================================================================
 
-;; Truncate a long string using head + tail + elision marker
-;; Based on mini-swe-agent's output truncation pattern
-;; Note: Guard verification deferred - runtime bounds checking via nfix
+;; Truncate a long string using head + tail + a fixed elision marker.
+;; The result is guaranteed to be no longer than max-chars characters.
 (define truncate-output ((output stringp)
                          (max-chars natp))
   :returns (truncated stringp)
   (b* ((output (str-fix output))
-       (len (length output)))
+       (max-chars (nfix max-chars))
+       (len (length output))
+       (marker-len (length *output-elision-marker*)))
     (if (<= len max-chars)
         output
-      ;; Use head + tail strategy
-      (b* ((head-len (nfix (min *output-head-chars* (floor max-chars 2))))
-           ;; (max-chars - head-len - 50) for separator overhead
-           (tail-budget (nfix (- (nfix (- max-chars head-len)) 50)))
-           (tail-len (nfix (min *output-tail-chars* tail-budget)))
-           (head-part (subseq output 0 (min head-len len)))
-           (tail-start (nfix (max head-len (- len tail-len))))
-           (tail-part (subseq output (min tail-start len) len))
-           (elided (nfix (- tail-start head-len))))
-        (str::cat head-part
-                  (str::cat "
-
-[... " 
-                            (str::cat (str::nat-to-dec-string elided)
-                                      (str::cat " characters elided ...]
-
-"
-                                              tail-part))))))))
+      ;; Not enough room for a marker: keep just the head.
+      (if (<= max-chars marker-len)
+          (subseq output 0 max-chars)
+        ;; Use head + marker + tail strategy within max-chars.
+        (b* ((remaining (nfix (- max-chars marker-len)))
+             (head-budget (nfix (min *output-head-chars* remaining)))
+             (tail-budget (nfix (min *output-tail-chars*
+                                     (nfix (- remaining head-budget)))))
+             (head-part (subseq output 0 head-budget))
+             (tail-start (nfix (- len tail-budget)))
+             (tail-part (subseq output tail-start len)))
+          (str::cat head-part
+                    (str::cat *output-elision-marker* tail-part)))))))
 
 ;;;============================================================================
 ;;; Part 8: Message Addition with Auto-Truncation
 ;;;============================================================================
-
-;; Helper: append preserves chat-message-list-p (by induction on first arg)
-(defthm chat-message-list-p-of-append
-  (implies (and (chat-message-list-p x)
-                (chat-message-list-p y))
-           (chat-message-list-p (append x y)))
-  :hints (("Goal" :in-theory (enable append chat-message-list-p))))
 
 ;; Add a message to conversation with automatic truncation if needed
 (define add-message ((msg chat-message-p)
@@ -289,21 +278,14 @@
   (b* ((sys-msg (make-system-message system-prompt)))
     (if (messages-fit-p (list sys-msg) max-tokens)
         (list sys-msg)
-      ;; System prompt too long - truncate it
+      ;; System prompt too long - truncate it to available capacity
       (list (make-system-message 
               (truncate-output system-prompt 
-                               (tokens-to-chars max-tokens)))))))
+                               (tokens-to-chars (available-tokens max-tokens))))))))
 
 ;;;============================================================================
 ;;; Part 9: Safety Theorems
 ;;;============================================================================
-
-;; Helper lemma: append preserves chat-message-list-p
-(defthm chat-message-list-p-of-append
-  (implies (and (chat-message-list-p x)
-                (chat-message-list-p y))
-           (chat-message-list-p (append x y)))
-  :hints (("Goal" :induct (true-listp x))))
 
 ;; Theorem: drop-oldest-until-fit returns a sublist
 (defthm drop-oldest-until-fit-is-sublist
@@ -324,15 +306,104 @@
   (equal (drop-oldest-until-fit nil max-tokens) nil)
   :hints (("Goal" :in-theory (enable drop-oldest-until-fit))))
 
+;; Helper: trimmed conversation length bound
+(defthm trim-conversation-to-fit-length-bound
+  (implies (and (chat-message-list-p msgs)
+                (or (null sys-msg) (chat-message-p sys-msg)))
+           (<= (len (trim-conversation-to-fit sys-msg msgs max-tokens))
+               (+ (len msgs) (if sys-msg 1 0))))
+  :hints (("Goal" :induct (trim-conversation-to-fit sys-msg msgs max-tokens)
+             :in-theory (enable trim-conversation-to-fit)))
+  :rule-classes :linear)
+
 ;; Theorem: truncated list has no more elements than original
 (defthm truncate-to-fit-length-bound
   (implies (chat-message-list-p msgs)
            (<= (len (truncate-to-fit msgs max-tokens))
                (len msgs)))
-  :hints (("Goal" :in-theory (enable truncate-to-fit 
+  :hints (("Goal" :in-theory (enable truncate-to-fit
+                                      trim-conversation-to-fit
+                                      trim-conversation-to-fit-length-bound
                                       non-system-messages
                                       extract-system-message
                                       first-is-system-p))))
+
+;; Helper: the empty conversation always fits
+(defthm messages-fit-p-of-nil
+  (messages-fit-p nil max-tokens)
+  :hints (("Goal" :in-theory (enable messages-fit-p
+                                      messages-token-estimate
+                                      messages-char-length
+                                      estimate-tokens
+                                      available-tokens))))
+
+;; Helper: trim-conversation-to-fit yields messages that fit whenever the
+;; system prompt alone fits.
+(defthm trim-conversation-to-fit-fits
+  (implies (and (chat-message-list-p msgs)
+                (or (null sys-msg) (chat-message-p sys-msg))
+                (or (null sys-msg)
+                    (messages-fit-p (list sys-msg) max-tokens)))
+           (messages-fit-p (trim-conversation-to-fit sys-msg msgs max-tokens)
+                           max-tokens))
+  :hints (("Goal" :induct (trim-conversation-to-fit sys-msg msgs max-tokens)
+             :in-theory (enable trim-conversation-to-fit
+                                chat-message-list-p-of-append))))
+
+;; Theorem: truncate-to-fit returns a context that fits, provided the system
+;; prompt itself fits within the budget.
+(defthm truncate-to-fit-fits
+  (implies (and (chat-message-list-p msgs)
+                (or (null (extract-system-message msgs))
+                    (messages-fit-p (list (extract-system-message msgs))
+                                    max-tokens)))
+           (messages-fit-p (truncate-to-fit msgs max-tokens) max-tokens))
+  :hints (("Goal" :in-theory (enable truncate-to-fit
+                                      extract-system-message
+                                      first-is-system-p))))
+
+;; Helper lemmas for the exact truncate-output length bound
+(local
+ (defthm output-elision-marker-length
+   (equal (length *output-elision-marker*) 5)
+   :hints (("Goal" :in-theory (enable length)))))
+
+(local
+ (defthm len-of-str-cat-2
+   (implies (and (stringp a) (stringp b))
+            (equal (length (str::cat a b))
+                   (+ (length a) (length b))))
+   :hints (("Goal" :in-theory (enable str::fast-string-append string-append)))))
+
+(local
+ (defthm length-of-subseq-from-zero
+   (implies (and (stringp s)
+                 (natp n)
+                 (<= n (length s)))
+            (equal (length (subseq s 0 n)) n))))
+
+(local
+ (defthm length-of-subseq-tail
+   (implies (and (stringp s)
+                 (natp n)
+                 (<= n (length s)))
+            (equal (length (subseq s (nfix (- (length s) n)) (length s)))
+                   n))))
+
+;; Theorem: truncate-output never returns more than max-chars characters
+(defthm truncate-output-length-bound
+  (implies (and (stringp output)
+                (natp max-chars))
+           (<= (length (truncate-output output max-chars))
+               max-chars))
+  :hints (("Goal" :in-theory (e/d (truncate-output
+                                   len-of-str-cat-2
+                                   output-elision-marker-length
+                                   length-of-subseq-from-zero
+                                   length-of-subseq-tail)
+                                  (length
+                                   str::fast-string-append
+                                   string-append)))))
 
 ;; Theorem: messages-char-length is non-negative
 (defthm messages-char-length-natp
@@ -366,6 +437,22 @@
            (first-is-system-p (cons msg rest)))
   :hints (("Goal" :in-theory (enable first-is-system-p))))
 
+;; Helper: trimming with a system prompt always keeps that prompt first
+(defthm car-of-trim-conversation-to-fit
+  (implies (and (chat-message-p sys-msg)
+                (chat-message-list-p msgs))
+           (equal (car (trim-conversation-to-fit sys-msg msgs max-tokens))
+                  sys-msg))
+  :hints (("Goal" :induct (trim-conversation-to-fit sys-msg msgs max-tokens)
+             :in-theory (enable trim-conversation-to-fit))))
+
+(defthm consp-of-trim-conversation-to-fit
+  (implies (and (chat-message-p sys-msg)
+                (chat-message-list-p msgs))
+           (consp (trim-conversation-to-fit sys-msg msgs max-tokens)))
+  :hints (("Goal" :induct (trim-conversation-to-fit sys-msg msgs max-tokens)
+             :in-theory (enable trim-conversation-to-fit))))
+
 ;; Theorem: truncate-to-fit preserves system prompt when present
 (defthm truncate-preserves-system-prompt
   (implies (and (chat-message-list-p msgs)
@@ -375,5 +462,7 @@
                 (equal (car (truncate-to-fit msgs max-tokens))
                        (car msgs))))
   :hints (("Goal" :in-theory (enable truncate-to-fit
+                                      car-of-trim-conversation-to-fit
+                                      consp-of-trim-conversation-to-fit
                                       extract-system-message
                                       first-is-system-p))))

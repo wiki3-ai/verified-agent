@@ -22,7 +22,7 @@ An ACL2/FTY-verified ReAct decision and state-transition core with an executable
 1. **Verify the decision logic, not the world** — ACL2 proves properties about how the agent decides, given any external responses
 2. **FTY over STObj** — Cleaner types, auto-generated theorems, easier reasoning
 3. **No SMTLink required** — Pure ACL2 proofs; SMTLink available for future complex numeric properties
-4. **MCP for external tools** — Oxigraph (RDF/OWL), Qdrant (vectors), LLMs accessed externally
+4. **MCP for external tools** — ACL2-MCP provides optional code execution and LLM providers are accessed externally through HTTP adapters
 
 ---
 
@@ -33,14 +33,17 @@ An ACL2/FTY-verified ReAct decision and state-transition core with an executable
 │                    Verified Agent (ACL2)                        │
 ├─────────────────────────────────────────────────────────────────┤
 │  Layer 5: Theorems                                              │
-│  ├── permission-safety, budget-bounds-after-deduct              │
+│  ├── permission-safety, can-invoke-tool-p-iff                   │
+│  ├── budget-bounds-after-deduct, exact deduction theorems       │
 │  ├── termination-by-max-steps, continue-respond-partition       │
+│  ├── prepare/complete React postconditions                      │
 │  ├── conversation preservation theorems                         │
-│  └── truncate-preserves-system-prompt                           │
+│  └── truncate-preserves-system-prompt, truncate-to-fit-fits     │
 ├─────────────────────────────────────────────────────────────────┤
 │  Layer 4: ReAct Loop with Conversation                          │
-│  ├── react-step (single iteration)                              │
-│  ├── react-step-with-conversation (state + messages)            │
+│  ├── prepare-react-step (preflight + assistant message)          │
+│  ├── complete-react-step (record tool result)                   │
+│  ├── react-step-with-conversation (pure composition)            │
 │  └── remaining-steps (termination measure)                      │
 ├─────────────────────────────────────────────────────────────────┤
 │  Layer 3: State Transitions                                     │
@@ -80,10 +83,11 @@ An ACL2/FTY-verified ReAct decision and state-transition core with an executable
 ### Supported Runtime Path
 
 1. `chat-unsloth.lisp` reads `UNSLOTH_API_KEY` and `UNSLOTH_MODEL` from the environment, then calls `interactive-chat-loop-with-provider`.
-2. `chat-lib.lisp` sends the current conversation to the configured provider and extracts an ACL2 code fence as a `:tool-call`; responses without a code fence are `:final-answer` actions.
-3. `prepare-react-step` records the assistant response, increments the per-turn step, and applies the verified permission/budget transition.
-4. The runtime calls ACL2-MCP over HTTP only when preparation returns no agent error. This HTTP client is separate from VS Code's stdio MCP connection.
-5. `complete-react-step` records the MCP result, then the loop continues until the final-answer action or the agent's stop conditions.
+2. `chat.lisp` provides the LM Studio-style interactive interface: `(chat-setup)` discovers a model and connects to ACL2-MCP at runtime, then `(chat "...")` sends messages. Loading or certifying a book performs no network I/O.
+3. `chat-lib.lisp` sends the current conversation to the configured provider and extracts an ACL2 code fence as a `:tool-call`; responses without a code fence are `:final-answer` actions.
+4. `prepare-react-step` records the assistant response, increments the per-turn step, and applies the verified permission/budget transition.
+5. The runtime calls ACL2-MCP over HTTP only when preparation returns no agent error. This HTTP client is separate from VS Code's stdio MCP connection.
+6. `complete-react-step` records the MCP result, then the loop continues until the final-answer action or the agent's stop conditions. Exhausted budgets/steps are recorded with `:resource-exhausted` / `:max-iterations`.
 
 Theorems prove properties of the transition functions, including that a successful tool-call preflight implies `can-invoke-tool-p`. The `chat-lib` loop, code-fence parser, ACL2-MCP transport, and provider responses remain executable integration code; they are not proved as one end-to-end ACL2 function. Tool costs are fixed estimates, and LLM token usage is not currently deducted from `token-budget`.
 
@@ -97,7 +101,10 @@ Theorems prove properties of the transition functions, including that a successf
 | `llm-client.lisp` | HTTP client for OpenAI-compatible chat completions | ACL2 book certified |
 | `mcp-client.lisp` | HTTP MCP client for ACL2 code execution | ACL2 book certified |
 | `chat-lib.lisp` | Provider loop with verified preflight before MCP execution | ACL2 book certified; loop itself is not formally verified |
+| `chat.lisp` | Interactive LM Studio-style interface (`chat-setup`, `chat`) | ACL2 book certified |
 | `chat-unsloth.lisp` | Unsloth Desktop entry point and model listing | ACL2 book certified |
+| `chat-openai.lisp` | OpenAI cloud entry point (reads `OPENAI_API_KEY` at runtime) | ACL2 book certified |
+| `chat-demo.lisp` | Runnable fixed-query demo (`chat-demo` / `run-chat-demo`) | ACL2 book certified |
 | `agent-runner.lisp` | One-shot wrapper over `chat-lib.lisp` | ACL2 book certified |
 
 ### agent-runner.lisp
@@ -257,7 +264,12 @@ At any point, exactly one of these holds:
 | Theorem | Statement | Significance |
 |---------|-----------|--------------|
 | `permission-safety` | `can-invoke-tool-p → tool-permitted-p` | Tool invocation implies permission |
+| `can-invoke-tool-p-iff` | Authorization iff access, execute, and both budget checks pass | Complete decision characterization |
+| `prepare-react-step-authorizes-tool-call` | Error-free preflight implies `can-invoke-tool-p` | Preflight safety |
+| `prepare-react-step-tool-call-has-error-iff` | Preflight errors iff authorization fails | Exact blocking behavior |
 | `budget-bounds-after-deduct` | Budgets remain `natp` after deduction | No negative budgets |
+| `deduct-tool-cost-exact-when-authorized` | Authorized costs subtract exactly | Budget accounting |
+| `deduct-tool-cost-does-not-increase-budgets` | Budgets never increase | Monotonicity |
 | `error-state-forces-must-respond` | `has-error-p → must-respond-p` | Errors halt processing |
 
 ### Termination Theorems
@@ -266,7 +278,12 @@ At any point, exactly one of these holds:
 |---------|-----------|--------------|
 | `termination-by-max-steps` | `step-counter ≥ max-steps → must-respond-p` | Bounded iterations |
 | `step-increases-after-increment` | Step counter strictly increases | Progress guarantee |
+| `prepare-react-step-step-counter` | Prepared step increments once | Step accounting |
 | `remaining-steps-decreases-after-increment` | Measure decreases | Termination measure |
+| `remaining-steps-decreases-after-prepare-react-step` | Prepared step consumes fuel | Termination measure |
+| `should-continue-implies-positive-remaining-steps` | Continuing requires fuel | No continue at zero |
+| `continue-respond-partition-exclusive` | Exactly one of respond/continue/satisfied | Disjoint state partition |
+| `prepare-react-step-final-answer-marks-done` | Final answer marks done | Response guarantee |
 
 ### Preservation Theorems
 
@@ -297,6 +314,9 @@ Adding messages only changes the `:messages` field, preserving control flow:
 |---------|-----------|---------------|
 | `truncate-preserves-system-prompt` | System message always preserved after truncation | LLM always gets instructions |
 | `truncate-to-fit-length-bound` | Truncated ≤ original length | Truncation reduces, never grows |
+| `truncate-to-fit-fits` | Truncation fits the budget when the system prompt fits | Bounded context |
+| `truncate-output-length-bound` | Tool output truncation ≤ `max-chars` | Bounded tool results |
+| `trim-conversation-to-fit-fits` | Retained system + messages fit | Correct budget handling |
 | `chat-message-list-p-of-append` | Append preserves message list type | Type safety for message building |
 
 ---
@@ -483,44 +503,48 @@ Verified context length management following mini-swe-agent's pattern but with A
 #### Context Fitting
 
 ```lisp
+(define available-tokens ((max-tokens natp))
+  :returns (available natp)
+  (if (> (nfix max-tokens) *context-safety-margin*)
+      (- (nfix max-tokens) *context-safety-margin*)
+    0))
+
 (define messages-fit-p ((msgs chat-message-list-p) (max-tokens natp))
-  :returns (result booleanp)
-  (b* ((used (messages-token-estimate msgs))
-       (available (nfix (- max-tokens *context-safety-margin*))))
-    (<= used available)))
+  :returns (fits booleanp)
+  (b* ((total-tokens (messages-token-estimate msgs))
+       (available (available-tokens max-tokens)))
+    (<= total-tokens available)))
 ```
 
 #### Sliding Window Truncation
 
 ```lisp
+;; trim-conversation-to-fit keeps the system message and drops oldest
+;; non-system messages while checking the combined list against the budget.
+(define trim-conversation-to-fit
+  ((sys-msg (or (null sys-msg) (chat-message-p sys-msg)))
+   (msgs chat-message-list-p)
+   (max-tokens natp))
+  :returns (truncated chat-message-list-p)
+  :measure (len msgs)
+  ...)
+
 (define truncate-to-fit ((msgs chat-message-list-p) (max-tokens natp))
   :returns (truncated chat-message-list-p)
-  ;; Preserves first message (system prompt)
-  ;; Drops oldest non-system messages until fit
   (b* ((sys-msg (extract-system-message msgs))
-       (rest (non-system-messages msgs))
-       (trimmed (drop-oldest-until-fit rest max-tokens sys-msg)))
-    (if sys-msg
-        (cons sys-msg trimmed)
-      trimmed)))
+       (rest-msgs (non-system-messages msgs)))
+    (trim-conversation-to-fit sys-msg rest-msgs max-tokens)))
 ```
 
-#### Output Truncation (mini-swe-agent pattern)
+#### Output Truncation
 
 ```lisp
+(defconst *output-elision-marker* "[...]")
+
 (define truncate-output ((output stringp) (max-chars natp))
   :returns (truncated stringp)
-  ;; Head + "..." + tail when output exceeds max
-  (b* ((len (length output)))
-    (if (<= len max-chars)
-        output
-      (b* ((head-size (nfix (truncate max-chars 2)))
-           (tail-size (nfix (- (nfix (- max-chars head-size)) 5)))
-           (head (subseq output 0 head-size))
-           (tail (subseq output (nfix (- len tail-size)) len)))
-        (concatenate 'string head "
-... output truncated ...
-" tail)))))
+  ;; Returns output unchanged when it fits; otherwise a bounded head + marker + tail.
+  ...)
 ```
 
 ### Agent-Level Conversation Functions
@@ -554,18 +578,28 @@ Verified context length management following mini-swe-agent's pattern but with A
 ### Key Theorems
 
 ```lisp
-;; System prompt always preserved during truncation
+;; System prompt always preserved during truncation (and result is non-empty)
 (defthm truncate-preserves-system-prompt
   (implies (and (chat-message-list-p msgs)
-                (natp max-tokens)
+                (consp msgs)
                 (first-is-system-p msgs))
-           (first-is-system-p (truncate-to-fit msgs max-tokens))))
+           (and (consp (truncate-to-fit msgs max-tokens))
+                (equal (car (truncate-to-fit msgs max-tokens))
+                       (car msgs)))))
 
 ;; Truncation never increases message count
 (defthm truncate-to-fit-length-bound
   (implies (chat-message-list-p msgs)
            (<= (len (truncate-to-fit msgs max-tokens))
                (len msgs))))
+
+;; Truncation produces a context that fits when the system prompt fits
+(defthm truncate-to-fit-fits
+  (implies (and (chat-message-list-p msgs)
+                (or (null (extract-system-message msgs))
+                    (messages-fit-p (list (extract-system-message msgs))
+                                    max-tokens)))
+           (messages-fit-p (truncate-to-fit msgs max-tokens) max-tokens)))
 
 ;; Conversation changes don't affect agent control flow
 (defthm add-assistant-msg-preserves-must-respond-p
@@ -880,8 +914,8 @@ python test_acl2_mcp_client.py
 ## Historical Roadmap: MCP Integration (Phase 1.9)
 
 This roadmap proposed Oxigraph and Qdrant integrations; those tools are not
-implemented here. The current optional ACL2-MCP HTTP client is documented
-above.
+implemented here. The current optional ACL2-MCP HTTP client (with MCP request
+IDs, initialized notification, and session cleanup) is documented above.
 
 ---
 

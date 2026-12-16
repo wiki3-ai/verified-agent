@@ -142,6 +142,16 @@
 (defthm stringp-of-serialize-mcp-initialize
   (stringp (serialize-mcp-initialize request-id)))
 
+;; Serialize the notifications/initialized JSON-RPC notification.
+(defun serialize-mcp-initialized-notification ()
+  (declare (xargs :guard t))
+  (prog2$ (er hard? 'serialize-mcp-initialized-notification
+              "Raw Lisp definition not installed?")
+          "{}"))
+
+(defthm stringp-of-serialize-mcp-initialized-notification
+  (stringp (serialize-mcp-initialized-notification)))
+
 ;; Parse MCP session ID from response headers alist
 ;; Returns session-id string or nil
 (defun parse-mcp-session-id (headers-alist)
@@ -186,8 +196,14 @@
   (and (>= status 200)
        (< status 300)))
 
-;; Global request ID counter
-(defconst *mcp-request-id* 1)
+;; Request IDs are allocated through an ACL2 state global so each JSON-RPC
+;; call gets a fresh numeric ID.
+(defun next-mcp-request-id (state)
+  (declare (xargs :mode :program :stobjs state))
+  (let* ((current (nfix (f-get-global 'mcp-request-id state)))
+         (next (1+ current))
+         (state (f-put-global 'mcp-request-id next state)))
+    (mv next state)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Internal: MCP Transport Connection
@@ -201,7 +217,8 @@
   (declare (xargs :guard (stringp endpoint)
                   :stobjs state
                   :mode :program))
-  (b* ((request-json (serialize-mcp-initialize 1))
+  (b* (((mv request-id state) (next-mcp-request-id state))
+       (request-json (serialize-mcp-initialize request-id))
        (headers '(("Content-Type" . "application/json; charset=utf-8")
                   ("Accept" . "application/json, text/event-stream")))
        
@@ -223,7 +240,26 @@
        (session-id (parse-mcp-session-id response-headers))
        
        ((unless session-id)
-        (mv "MCP transport: no Mcp-Session-Id in response headers" "" state)))
+        (mv "MCP transport: no Mcp-Session-Id in response headers" "" state))
+
+       ;; Complete the MCP handshake with the required initialized notification.
+       (notify-json (serialize-mcp-initialized-notification))
+       (notify-headers (list (cons "Content-Type" "application/json; charset=utf-8")
+                             (cons "Accept" "application/json")
+                             (cons "Mcp-Session-Id" session-id)))
+       ((mv notify-err notify-body notify-status-raw state)
+        (post-json endpoint notify-json notify-headers
+                   *mcp-connect-timeout* *mcp-read-timeout* state))
+       (notify-status (nfix notify-status-raw))
+       ((when notify-err)
+        (mv (str::cat "MCP initialized notification error: " notify-err)
+            "" state))
+       ((unless (mcp-http-success-p notify-status))
+        (mv (concatenate 'string "MCP initialized notification HTTP status "
+                        (coerce (explode-nonnegative-integer notify-status 10 nil)
+                                'string)
+                        ": " notify-body)
+            "" state)))
     
     (mv nil session-id state)))
 
@@ -243,7 +279,8 @@
                   :stobjs state
                   :mode :program))
   (b* ((args-json (serialize-string-args args))
-       (request-json (serialize-mcp-tool-call tool-name args-json *mcp-request-id*))
+       ((mv request-id state) (next-mcp-request-id state))
+       (request-json (serialize-mcp-tool-call tool-name args-json request-id))
        (headers (list (cons "Content-Type" "application/json; charset=utf-8")
                       (cons "Accept" "application/json")
                       (cons "Mcp-Session-Id" transport-session-id)))
@@ -281,6 +318,34 @@
 ;; The agent just gets an opaque connection object.
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+(defun find-id-terminator (s i)
+  "Find the first whitespace character at or after index i, or (length s)."
+  (declare (xargs :mode :program
+                  :guard (and (stringp s) (natp i))
+                  :measure (nfix (- (length s) i))))
+  (if (or (>= i (length s)))
+      (length s)
+    (let ((c (char s i)))
+      (if (or (eql c #\Space)
+              (eql c #\Tab)
+              (eql c #\Newline)
+              (eql c #\Return))
+          i
+        (find-id-terminator s (1+ i))))))
+
+(defun extract-session-id-from-response (response)
+  "Extract the session ID token after 'ID: ' in a start_session response."
+  (declare (xargs :mode :program :guard (stringp response)))
+  (let ((pos (search "ID: " response)))
+    (if (not pos)
+        ""
+      (let* ((start (+ pos 4))
+             (end (find-id-terminator response start)))
+        (if (and (<= start (length response))
+                 (<= end (length response)))
+            (subseq response start end)
+          "")))))
+
 (defun mcp-connect (endpoint state)
   "Connect to MCP server, establish transport and ACL2 sessions.
    Returns (mv err connection state) where connection is mcp-connection-p."
@@ -300,16 +365,11 @@
                            (list (cons "name" "mcp-client-session"))
                            state))
        
-       ;; Parse ACL2 session ID from response
-       ;; Response format: "Session started successfully. ID: <uuid>"
+       ;; Parse ACL2 session ID from response without assuming UUID width.
        (acl2-session-id
         (if acl2-err
             ""  ; Fall back to one-shot mode if session start fails
-          (b* ((id-pos (search "ID: " acl2-response))
-               ((unless id-pos) "")
-               (id-start (+ id-pos 4))
-               ((unless (<= (+ id-start 36) (length acl2-response))) ""))
-            (subseq acl2-response id-start (+ id-start 36)))))
+          (extract-session-id-from-response acl2-response)))
        
        ;; Build connection object
        (conn (make-mcp-connection
@@ -405,42 +465,6 @@
   (let ((prefix "Syntax errors found"))
     (and (>= (length result) (length prefix))
          (equal (subseq result 0 (length prefix)) prefix))))
-
-(defun extract-syntax-error-detail (result)
-  "Extract the actual error message from ACL2 syntax check output.
-   The acl2-mcp server reports syntax problems as a single leading
-   'Syntax errors found ...' line; older output buried the reason in
-   ACL2's error transcript, which is still handled as a fallback."
-  (declare (xargs :guard (stringp result) :mode :program))
-  (let ((nl-pos (search (coerce '(#\Newline) 'string) result)))
-    (if (syntax-error-p result)
-        (if nl-pos (subseq result 0 nl-pos) result)
-      (let ((error-pos (search "Error:" result)))
-        (if (not error-pos)
-            ;; No 'Error:' found, try to find ABORTING message
-            (let ((abort-pos (search "ABORTING from raw Lisp" result)))
-              (if (not abort-pos)
-                  "Syntax error (details unavailable)"
-                ;; Find the Error: line after ABORTING
-                (let ((after-abort (subseq result abort-pos (length result))))
-                  (let ((err-in-abort (search "Error:" after-abort)))
-                    (if (not err-in-abort)
-                        "Syntax error (malformed s-expression)"
-                      ;; Extract until next newline or ***
-                      (let* ((err-start (+ abort-pos err-in-abort))
-                             (rest (subseq result err-start (length result)))
-                             (nl-pos (search (coerce '(#\Newline) 'string) rest))
-                             (stars-pos (search "***" rest))
-                             (end-pos (cond ((and nl-pos stars-pos) (min nl-pos stars-pos))
-                                            (nl-pos nl-pos)
-                                            (stars-pos stars-pos)
-                                            (t (min 100 (length rest))))))
-                        (subseq rest 0 end-pos)))))))
-          ;; Found 'Error:' directly - extract to newline
-          (let* ((rest (subseq result error-pos (length result)))
-                 (nl-pos (search (coerce '(#\Newline) 'string) rest))
-                 (end-pos (if nl-pos nl-pos (min 100 (length rest)))))
-            (subseq rest 0 end-pos)))))))
 
 (defun mcp-acl2-execute (conn code state)
   "Execute ACL2 code block via MCP. Handles multiple forms automatically.

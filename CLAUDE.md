@@ -22,15 +22,20 @@ acl2
 (unsloth-list-models state)
 (chat-unsloth state)
 
-# Run interactive demo (requires LM Studio)
+# Run interactive chat (requires LM Studio; runtime-only model/MCP discovery)
 acl2
-(ld "chat-demo.lisp")
+(ld "chat.lisp")
+(chat-setup)
+(chat "Hello!")
 
-# Run with OpenAI (cloud provider)
+# Or run the fixed query demo
+(ld "chat-demo.lisp")
+(chat-demo state)
+
+# Run with OpenAI (cloud provider; reads OPENAI_API_KEY at runtime)
 acl2
-(ld "chat-lib.lisp")
-(defconst *openai-config* (make-openai-provider-config "sk-..." "gpt-4o-mini"))
-(interactive-chat-loop-with-provider *initial-chat-state* *openai-config* state)
+(ld "chat-openai.lisp")
+(chat-openai state)
 
 # Install parinfer for fixing LLM code
 make install-parinfer

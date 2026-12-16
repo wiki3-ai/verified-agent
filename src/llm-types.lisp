@@ -26,12 +26,6 @@
   (:assistant ())   ; Model response
   (:tool ()))       ; Tool result (for future MCP integration)
 
-;; Helper functions for creating roles
-(defmacro role-system () '(chat-role-system))
-(defmacro role-user () '(chat-role-user))
-(defmacro role-assistant () '(chat-role-assistant))
-(defmacro role-tool () '(chat-role-tool))
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Chat Message
 ;;
@@ -47,19 +41,19 @@
 ;; Convenient constructors
 (define make-system-message ((content stringp))
   :returns (msg chat-message-p)
-  (make-chat-message :role (role-system) :content content))
+  (make-chat-message :role (chat-role-system) :content content))
 
 (define make-user-message ((content stringp))
   :returns (msg chat-message-p)
-  (make-chat-message :role (role-user) :content content))
+  (make-chat-message :role (chat-role-user) :content content))
 
 (define make-assistant-message ((content stringp))
   :returns (msg chat-message-p)
-  (make-chat-message :role (role-assistant) :content content))
+  (make-chat-message :role (chat-role-assistant) :content content))
 
 (define make-tool-message ((content stringp))
   :returns (msg chat-message-p)
-  (make-chat-message :role (role-tool) :content content))
+  (make-chat-message :role (chat-role-tool) :content content))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Chat Message List
@@ -80,16 +74,32 @@
       (or (chat-role-case role :system t :otherwise nil)
           (has-system-message-p (cdr messages))))))
 
+;; Utility: Find the last assistant message (if any).
+(define last-assistant-message ((messages chat-message-list-p))
+  :returns (msg (or (null msg) (chat-message-p msg)))
+  :measure (len messages)
+  (if (endp messages)
+      nil
+    (let* ((tail (last-assistant-message (cdr messages)))
+           (role (chat-message->role (car messages)))
+           (is-assistant (chat-role-case role :assistant t :otherwise nil)))
+      (if tail
+          tail
+        (if is-assistant
+            (chat-message-fix (car messages))
+          nil)))))
+
 ;; Utility: Get the last assistant message content (if any)
 (define last-assistant-content ((messages chat-message-list-p))
   :returns (content stringp)
-  (if (endp messages)
-      ""
-    (let* ((msg (car (last messages)))
-           (role (chat-message->role msg)))
-      (if (chat-role-case role :assistant t :otherwise nil)
-          (chat-message->content msg)
-        ""))))
+  :guard-hints (("Goal"
+                 :use ((:instance return-type-of-last-assistant-message
+                                  (messages messages)))
+                 :in-theory (disable last-assistant-message)))
+  (let ((msg (last-assistant-message messages)))
+    (if msg
+        (chat-message->content msg)
+      "")))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Role to String Conversion (for JSON serialization)
@@ -107,12 +117,12 @@
 
 (define string-to-chat-role ((s stringp))
   :returns (role chat-role-p)
-  (cond ((equal s "system") (role-system))
-        ((equal s "user") (role-user))
-        ((equal s "assistant") (role-assistant))
-        ((equal s "tool") (role-tool))
+  (cond ((equal s "system") (chat-role-system))
+        ((equal s "user") (chat-role-user))
+        ((equal s "assistant") (chat-role-assistant))
+        ((equal s "tool") (chat-role-tool))
         ;; Default to user for unknown roles
-        (t (role-user))))
+        (t (chat-role-user))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Basic Theorems
@@ -295,31 +305,6 @@
    (org-id stringp "Organization ID (optional)" :default ""))
   :layout :list)
 
-;; Predefined provider configurations
-(defmacro make-local-config (&key (model '""))
-  `(make-llm-provider-config
-    :provider (llm-provider-local)
-    :endpoint "http://host.docker.internal:1234/v1/chat/completions"
-    :api-key ""
-    :model ,model
-    :org-id ""))
-
-(defmacro make-openai-config (&key api-key (model '"gpt-4o-mini") (org-id '""))
-  `(make-llm-provider-config
-    :provider (llm-provider-openai)
-    :endpoint "https://api.openai.com/v1/chat/completions"
-    :api-key ,api-key
-    :model ,model
-    :org-id ,org-id))
-
-(defmacro make-custom-config (&key endpoint api-key model)
-  `(make-llm-provider-config
-    :provider (llm-provider-custom)
-    :endpoint ,endpoint
-    :api-key ,api-key
-    :model ,model
-    :org-id ""))
-
 ;; Helper to check if provider requires API key
 (define provider-requires-api-key-p ((config llm-provider-config-p))
   :returns (requires booleanp)
@@ -330,12 +315,5 @@
       :anthropic t
       :azure t
       :custom t)))
-
-;; Helper to check if config is valid (has API key if needed)
-(define llm-config-valid-p ((config llm-provider-config-p))
-  :returns (valid booleanp)
-  (and (not (equal "" (llm-provider-config->endpoint config)))
-       (or (not (provider-requires-api-key-p config))
-           (not (equal "" (llm-provider-config->api-key config))))))
 
 

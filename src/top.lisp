@@ -11,18 +11,34 @@
 (include-book "llm-types")
 
 ;; HTTP and MCP clients
-(include-book "http-json" :ttags (:quicklisp :quicklisp.dexador :http-json))
-(include-book "llm-client" :ttags (:quicklisp :quicklisp.dexador :http-json :llm-client))
-(include-book "mcp-client" :ttags (:quicklisp :quicklisp.dexador :http-json :mcp-client))
+(include-book "http-json"
+              :ttags ((:quicklisp) (:quicklisp.dexador) (:http-json)))
+(include-book "llm-client"
+              :ttags ((:quicklisp) (:quicklisp.dexador) (:http-json) (:llm-client)))
+(include-book "mcp-client"
+              :ttags ((:quicklisp) (:quicklisp.dexador) (:http-json) (:mcp-client)))
 
 ;; Utilities
-(include-book "parinfer-fixer" :ttags (:parinfer-fixer))
+(include-book "parinfer-fixer" :ttags ((:parinfer-fixer)))
 
 ;; Chat functionality
-(include-book "chat" :ttags (:quicklisp :quicklisp.dexador :http-json :llm-client :mcp-client))
-(include-book "chat-lib" :ttags (:quicklisp :quicklisp.dexador :http-json :llm-client :mcp-client))
-(include-book "chat-openai" :ttags (:quicklisp :quicklisp.dexador :http-json :llm-client :mcp-client))
+(include-book "chat-lib"
+              :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
+                      (:http-json) (:llm-client) (:mcp-client)))
+(include-book "chat"
+              :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
+                      (:http-json) (:llm-client) (:mcp-client)))
+(include-book "chat-openai"
+              :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
+                      (:http-json) (:llm-client) (:mcp-client)))
+(include-book "chat-unsloth"
+              :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
+                      (:http-json) (:llm-client) (:mcp-client)))
 
 ;; Top-level applications
-(include-book "agent-runner" :ttags (:quicklisp :quicklisp.dexador :http-json :llm-client :mcp-client :parinfer))
-(include-book "chat-demo" :ttags (:quicklisp :quicklisp.dexador :http-json :llm-client :mcp-client :parinfer-fixer))
+(include-book "agent-runner"
+              :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
+                      (:http-json) (:llm-client) (:mcp-client)))
+(include-book "chat-demo"
+              :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
+                      (:http-json) (:llm-client) (:mcp-client)))

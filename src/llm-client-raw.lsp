@@ -164,21 +164,9 @@
 
 (defun serialize-chat-message (msg)
   "Serialize a chat-message to JSON object string."
-  ;; msg is (role . content) where role is FTY tagged sum
-  ;; chat-message-p layout is :list, so msg = (role content)
-  (let* ((role (car msg))
-         (content (cadr msg))
-         ;; Extract role string from FTY tagsum
-         ;; chat-role is (:system), (:user), (:assistant), or (:tool)
-         ;; NOTE: Tool results are sent as "user" role because OpenAI's API
-         ;; requires tool results to follow a specific tool_calls flow.
-         ;; Sending as "user" works with both local LLMs and OpenAI.
-         (role-str (case (car role)
-                     (:system "system")
-                     (:user "user")
-                     (:assistant "assistant")
-                     (:tool "user")  ; Tool results as user messages for OpenAI compat
-                     (otherwise "user"))))
+  (let* ((role (chat-message->role msg))
+         (content (chat-message->content msg))
+         (role-str (chat-role-to-string role)))
     (format nil "{\"role\":\"~A\",\"content\":\"~A\"}"
             role-str
             (json-escape-string (if (stringp content) content "")))))
@@ -247,12 +235,15 @@
   "Parse OpenAI chat completion response, extract assistant content.
    Uses Kestrel json-parser for robust JSON handling.
    Normalizes Unicode characters to ASCII for ACL2 compatibility.
-   Returns the content string, or empty string on parse failure."
+   Returns (mv error content): ERROR is nil on success, or a message string."
   (multiple-value-bind (err parsed)
       (parse-string-as-json json)
     (if err
-        ""
-        (normalize-unicode-string (or (extract-chat-content parsed) "")))))
+        (mv (format nil "JSON parse error: ~A" err) "")
+        (let ((content (extract-chat-content parsed)))
+          (if content
+              (mv nil (normalize-unicode-string content))
+            (mv "LLM response JSON missing choices[0].message.content" ""))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Completions API Response Parsing (for Codex models)
@@ -397,7 +388,7 @@
       nil
     (let ((pref (car prefs)))
       (or (loop for m in models
-                when (search pref (model-info->id m))
+                when (search pref (model-info->id m) :test #'char-equal)
                 return m)
           (find-matching-model models (cdr prefs))))))
 

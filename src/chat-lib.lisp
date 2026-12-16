@@ -78,7 +78,7 @@ Be concise. Show your reasoning.")
   (declare (xargs :guard (and (stringp api-key) (stringp model))))
   (make-llm-provider-config
    :provider (llm-provider-openai)
-   :endpoint "https://api.openai.com/v1/chat/completions"
+   :endpoint *openai-endpoint*
    :api-key api-key
    :model model
    :org-id ""))
@@ -90,7 +90,7 @@ Be concise. Show your reasoning.")
   (declare (xargs :guard (stringp model)))
   (make-llm-provider-config
    :provider (llm-provider-local)
-   :endpoint "http://host.docker.internal:1234/v1/chat/completions"
+   :endpoint *lm-studio-endpoint*
    :api-key ""
    :model model
    :org-id ""))
@@ -234,13 +234,35 @@ Be concise. Show your reasoning.")
 ;;; ReAct Loop Implementation
 ;;;============================================================================
 
+;; Record why a run stopped when the stopping condition is an exhausted resource
+;; or step limit rather than an already-recorded error or a completed answer.
+(defun finalize-loop-termination (agent-st max-steps)
+  "Attach a resource or max-iteration error if the loop stopped for a limit."
+  (declare (xargs :mode :program))
+  (cond
+   ((or (has-error-p agent-st)
+        (agent-state->done agent-st))
+    agent-st)
+   ((>= (agent-state->satisfaction agent-st) *satisfaction-threshold*)
+    (mark-done agent-st))
+   ((or (= (agent-state->token-budget agent-st) 0)
+        (= (agent-state->time-budget agent-st) 0))
+    (set-error (error-kind-resource-exhausted) agent-st))
+   ((or (>= (agent-state->step-counter agent-st)
+            (agent-state->max-steps agent-st))
+        (zp max-steps))
+    (set-error (error-kind-max-iterations) agent-st))
+   (t agent-st)))
+
 (defun react-loop-with-provider (agent-st provider-config mcp-conn max-steps state)
   "Run one verified ReAct turn using a provider and optional ACL2-MCP connection."
   (declare (xargs :mode :program :stobjs state))
-  (if (or (zp max-steps) (must-respond-p agent-st))
-      (prog2$ (cw "~%[Max steps reached]~%")
-              (mv agent-st state))
-    (mv-let (err response state)
+  (if (not (should-continue-p agent-st))
+      (mv (finalize-loop-termination agent-st max-steps) state)
+    (if (zp max-steps)
+        (prog2$ (cw "~%[Max steps reached]~%")
+                (mv (set-error (error-kind-max-iterations) agent-st) state))
+      (mv-let (err response state)
       (llm-chat-completion-with-provider provider-config (get-messages agent-st) state)
       (if err
           (prog2$ (cw "~%LLM Error: ~s0~%" err)
@@ -273,7 +295,7 @@ Be concise. Show your reasoning.")
                                              tool-result)))
                       (prog2$ (cw "~%Result: ~s0~%" display-result)
                         (react-loop-with-provider
-                         new-agent provider-config mcp-conn (1- max-steps) state))))))))))))))
+                         new-agent provider-config mcp-conn (1- max-steps) state)))))))))))))))
 
 (defun reset-agent-turn (agent-st)
   "Reset per-turn control state while preserving conversation and budgets."
@@ -331,6 +353,15 @@ Be concise. Show your reasoning.")
 ;;; Interactive Chat Loop
 ;;;============================================================================
 
+(defun close-mcp-connection-if-present (mcp-conn state)
+  "End the MCP ACL2 session when an active connection is supplied."
+  (declare (xargs :mode :program :stobjs state))
+  (if (and (mcp-connection-p mcp-conn)
+           (mcp-connection-valid-p mcp-conn)
+           (mcp-connection-has-acl2-session-p mcp-conn))
+      (mcp-disconnect mcp-conn state)
+    (mv nil "No ACL2 session to end" state)))
+
 (defun interactive-chat-loop-aux (agent-st model-id mcp-conn state)
   "Helper for interactive chat loop with code execution."
   (declare (xargs :mode :program :stobjs state))
@@ -340,8 +371,11 @@ Be concise. Show your reasoning.")
       (if (or (null input)
               (equal input "/exit")
               (equal input "/quit"))
-          (prog2$ (cw "~%Goodbye!~%")
-                  (mv agent-st state))
+          (mv-let (disc-err disc-result state)
+            (close-mcp-connection-if-present mcp-conn state)
+            (declare (ignore disc-err disc-result))
+            (prog2$ (cw "~%Goodbye!~%")
+                    (mv agent-st state)))
         (mv-let (new-agent state)
           (chat-turn input agent-st model-id mcp-conn state)
           (interactive-chat-loop-aux new-agent model-id mcp-conn state))))))
@@ -356,8 +390,11 @@ Be concise. Show your reasoning.")
       (if (or (null input)
               (equal input "/exit")
               (equal input "/quit"))
-          (prog2$ (cw "~%Goodbye!~%")
-                  (mv agent-st state))
+          (mv-let (disc-err disc-result state)
+            (close-mcp-connection-if-present mcp-conn state)
+            (declare (ignore disc-err disc-result))
+            (prog2$ (cw "~%Goodbye!~%")
+                    (mv agent-st state)))
         (mv-let (new-agent state)
           (chat-turn-with-provider input agent-st provider-config mcp-conn state)
           (interactive-chat-loop-with-provider-aux new-agent provider-config mcp-conn state))))))
@@ -432,63 +469,80 @@ Be concise. Show your reasoning.")
   (init-agent-conversation *default-system-prompt* *default-agent-config*))
 
 ;;;============================================================================
-;;; Chat Interface (skipped during certification)
-;;; These define session state and the (chat "...") macro for interactive use.
+;;; Interactive Chat Interface
+;;; Discovery and MCP connection happen only when (chat-setup) is invoked;
+;;; loading or certifying this book never performs network I/O.
 ;;;============================================================================
 
-; cert_param: (cert_env "SKIP_INTERACTIVE=1")
-
-#-skip-interactive
-(make-event
- (mv-let (err models state)
-   (llm-list-models-full state)
-   (declare (ignorable err))
-   (let* ((selected (select-completions-model models *model-prefs*))
-          (model-id (if selected (model-info->id selected) "no-model-found")))
-     (prog2$
-      (if selected
-          (cw "~%Selected model: ~s0 (context: ~x1 tokens)~%"
-              model-id
-              (model-info->loaded-context-length selected))
-        (cw "~%WARNING: No model found. Ensure LM Studio is running.~%"))
-      (mv nil `(defconst *chat-model* ,model-id) state)))))
-
-#-skip-interactive
-(make-event
- (mv-let (mcp-err mcp-conn state)
-   (mcp-connect *mcp-default-endpoint* state)
-   (prog2$
-    (if mcp-err
-        (cw "~%MCP connection failed: ~s0~%Code execution disabled.~%" mcp-err)
+(defun chat-setup-fn (state)
+  "Discover a local model and connect to the ACL2-MCP server at runtime.
+   Returns an event form that installs *chat-model* and *chat-mcp*."
+  (declare (xargs :mode :program :stobjs state))
+  (mv-let (err models state)
+    (llm-list-models-full state)
+    (declare (ignore err))
+    (let* ((selected (select-completions-model models *model-prefs*))
+           (model-id (if selected
+                         (model-info->id selected)
+                       "no-model-found")))
       (prog2$
-       (cw "~%MCP connected.~%")
-       (if (mcp-connection-has-acl2-session-p mcp-conn)
-           (cw "ACL2 session: ~s0~%" (mcp-connection->acl2-session-id mcp-conn))
-         (cw "No persistent ACL2 session.~%"))))
-    (mv nil `(defconst *chat-mcp* ',mcp-conn) state))))
+       (if selected
+           (cw "~%Selected model: ~s0 (context: ~x1 tokens)~%"
+               model-id
+               (model-info->loaded-context-length selected))
+         (cw "~%WARNING: No model found. Ensure LM Studio is running.~%"))
+       (mv-let (mcp-err mcp-conn state)
+         (mcp-connect *mcp-default-endpoint* state)
+         (prog2$
+          (if mcp-err
+              (cw "~%MCP connection failed: ~s0~%Code execution disabled.~%"
+                  mcp-err)
+            (prog2$
+             (cw "~%MCP connected.~%")
+             (if (mcp-connection-has-acl2-session-p mcp-conn)
+                 (cw "ACL2 session: ~s0~%"
+                     (mcp-connection->acl2-session-id mcp-conn))
+               (cw "No persistent ACL2 session.~%"))))
+          (mv nil
+              `(progn
+                 (redef+)
+                 (defconst *chat-model* ,model-id)
+                 (defconst *chat-mcp* ,(if mcp-err
+                                           nil
+                                         `',mcp-conn))
+                 (redef-))
+              state)))))))
 
-#-skip-interactive
+(defmacro chat-setup ()
+  "Discover a model and connect to ACL2-MCP for the interactive chat session."
+  '(make-event (chat-setup-fn state)))
+
+;; Initial values allow this book to certify without touching the network.
+(defconst *chat-model* "")
+(defconst *chat-mcp* nil)
 (defconst *chat-agent* *initial-chat-state*)
 
-#-skip-interactive
 (defun chat-fn (msg state)
   "Send a message and get a response. Updates *chat-agent* state."
   (declare (xargs :mode :program :stobjs state))
-  (prog2$ (cw "~%You: ~s0~%" msg)
-    (mv-let (new-agent state)
-      (chat-turn msg *chat-agent* *chat-model* *chat-mcp* state)
-      (mv nil
-          `(progn (redef+)
-                  (defconst *chat-agent* ',new-agent)
-                  (redef-))
-          state))))
+  (if (equal *chat-model* "")
+      (prog2$
+       (cw "~%No model selected. Run (chat-setup) first.~%")
+       (mv nil '(value-triple :chat-setup-needed) state))
+    (prog2$
+     (cw "~%You: ~s0~%" msg)
+     (mv-let (new-agent state)
+       (chat-turn msg *chat-agent* *chat-model* *chat-mcp* state)
+       (mv nil
+           `(progn (redef+)
+                   (defconst *chat-agent* ',new-agent)
+                   (redef-))
+           state)))))
 
-#-skip-interactive
 (defmacro chat (msg)
   "Send a message to the chat agent. Example: (chat \"Hello!\")"
   `(make-event (chat-fn ,msg state)))
 
-#-skip-interactive
 (defmacro chat-reset ()
   "Reset the conversation to initial state."
   '(progn

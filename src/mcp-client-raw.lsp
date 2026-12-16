@@ -23,6 +23,7 @@
 (declaim (notinline parse-mcp-session-id))
 (declaim (notinline serialize-mcp-tool-call))
 (declaim (notinline serialize-mcp-initialize))
+(declaim (notinline serialize-mcp-initialized-notification))
 (declaim (notinline serialize-string-args))
 (declaim (notinline parse-mcp-response-raw))
 
@@ -78,6 +79,10 @@
     ;; Format: {"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"acl2-mcp-client","version":"1.0"}},"id":N}
     (format nil "{\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"acl2-mcp-client\",\"version\":\"1.0\"}},\"id\":~d}"
             request-id)))
+
+(defun serialize-mcp-initialized-notification ()
+  "Serialize the MCP notifications/initialized notification."
+  "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; parse-mcp-session-id implementation

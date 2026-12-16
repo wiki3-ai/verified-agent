@@ -8,7 +8,7 @@
 
 (fty::defprod runtime-state
   ((agent agent-state-p)
-   (mcp-conn t)
+   (mcp-conn mcp-connection-p)
    (model-id stringp :default ""))
   :layout :list)
 

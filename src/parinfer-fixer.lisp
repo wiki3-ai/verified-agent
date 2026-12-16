@@ -78,13 +78,30 @@
 ;;; Shell Command Execution (Program Mode)
 ;;;============================================================================
 
-;; Execute a shell command with input string and return output
+;; Allocate a fresh temp-file ID in ACL2 state.
+(defun next-parinfer-temp-id (state)
+  (declare (xargs :mode :program :stobjs state))
+  (let* ((current (nfix (f-get-global 'parinfer-temp-id state)))
+         (next (1+ current))
+         (state (f-put-global 'parinfer-temp-id next state)))
+    (mv next state)))
+
+;; Check whether MODE is a supported parinfer-rust mode.
+(defun parinfer-valid-mode-p (mode)
+  (declare (xargs :guard (stringp mode)))
+  (or (equal mode "indent")
+      (equal mode "paren")
+      (equal mode "smart")))
+
+;; Execute a shell command with input string and return output.
 ;; Returns (mv error-string output-string state)
 (defun run-shell-command-with-input (cmd input-str state)
   (declare (xargs :mode :program :stobjs state))
-  (b* (;; Write input to a temp file
-       (temp-in "/tmp/parinfer-input.lisp")
-       (temp-out "/tmp/parinfer-output.lisp")
+  (b* (((mv temp-id state) (next-parinfer-temp-id state))
+       (temp-suffix (coerce (explode-atom temp-id 10) 'string))
+       ;; Write input to a unique temp file pair.
+       (temp-in (concatenate 'string "/tmp/parinfer-" temp-suffix "-in.lisp"))
+       (temp-out (concatenate 'string "/tmp/parinfer-" temp-suffix "-out.lisp"))
        ;; Write the input
        ((mv channel state)
         (open-output-channel temp-in :character state))
@@ -97,7 +114,10 @@
        ;; sys-call+ returns (mv erp val state) - 3 values
        ((mv exit-code ?cmd-output state) (sys-call+ "sh" (list "-c" full-cmd) state))
        ;; read-file-into-string2 returns just a string (not mv)
-       (output (read-file-into-string2 temp-out 0 nil :default state)))
+       (output (read-file-into-string2 temp-out 0 nil :default state))
+       ;; Clean up both temporary files.
+       ((mv ?del-in-err state) (delete-file$ temp-in state))
+       ((mv ?del-out-err state) (delete-file$ temp-out state)))
     (if (and (not exit-code) output)
         (mv nil output state)
       (mv (concatenate 'string "Command failed with exit code: " 
@@ -125,13 +145,15 @@
 ;; mode should be "indent", "paren", or "smart"
 (defun parinfer-fix-code-with-mode (code mode state)
   (declare (xargs :mode :program :stobjs state))
-  ;; Source cargo env to ensure parinfer-rust is in PATH
-  (let* ((cmd (concatenate 'string 
-                           ". \"$HOME/.cargo/env\" && "
-                           *parinfer-rust-cmd* 
-                           " -m " mode
-                           " " *parinfer-lisp-options*)))
-    (run-shell-command-with-input cmd code state)))
+  (if (not (parinfer-valid-mode-p mode))
+      (mv (concatenate 'string "Invalid parinfer mode: " mode) code state)
+    ;; Source cargo env to ensure parinfer-rust is in PATH
+    (let* ((cmd (concatenate 'string
+                             ". \"$HOME/.cargo/env\" && "
+                             *parinfer-rust-cmd*
+                             " -m " mode
+                             " " *parinfer-lisp-options*)))
+      (run-shell-command-with-input cmd code state))))
 
 ;;;============================================================================
 ;;; High-Level API for Agent Integration

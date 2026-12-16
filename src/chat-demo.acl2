@@ -1,6 +1,6 @@
 ; Certification setup for chat-demo.lisp
 ; Requires ttags for quicklisp/dexador (via llm-client)
-; Uses cert_env to set SKIP_INTERACTIVE feature during certification
+; Demo I/O is runtime-only; certification performs no network calls
 
 (in-package "ACL2")
 

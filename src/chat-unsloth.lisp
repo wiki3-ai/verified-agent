@@ -115,10 +115,3 @@
                 (mv *initial-chat-state* state))
       (interactive-chat-loop-with-provider
        *initial-chat-state* config state))))
-
-;;;============================================================================
-;;; Usage Instructions
-;;;============================================================================
-
-(value-triple
- (cw "~%Unsloth chat loaded.~%Run: (unsloth-list-models state) then (chat-unsloth state)~%~%"))

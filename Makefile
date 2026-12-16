@@ -54,6 +54,7 @@ clean-all: clean clean-notebooks
 #   std/lists/top                            - List utilities
 #   std/strings/top                          - String utilities
 #   std/strings/cat                          - String concatenation
+#   std/strings/istrpos                      - Case-insensitive substring search
 #   std/strings/explode-nonnegative-integer  - Integer to string conversion
 #   quicklisp/dexador                        - HTTP client (via Quicklisp)
 #   kestrel/json-parser/parse-json           - JSON parsing
@@ -70,6 +71,7 @@ COMMUNITY_BOOKS := \
 	std/lists/top \
 	std/strings/top \
 	std/strings/cat \
+	std/strings/istrpos \
 	std/strings/explode-nonnegative-integer \
 	quicklisp/dexador \
 	kestrel/json-parser/parse-json \

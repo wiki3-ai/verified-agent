@@ -17,6 +17,7 @@
 (include-book "http-json" 
               :ttags ((:quicklisp) (:quicklisp.dexador) (:http-json)))
 (include-book "std/strings/explode-nonnegative-integer" :dir :system)
+(include-book "std/strings/istrpos" :dir :system)
 (include-book "kestrel/json-parser/parse-json" :dir :system)
 ; (depends-on "llm-client-raw.lsp")
 
@@ -98,18 +99,24 @@
 (defthm stringp-of-serialize-chat-request
   (stringp (serialize-chat-request model messages)))
 
-;; Parse chat completion response JSON, extract assistant message content
-;; Input: json response string
-;; Output: content string (empty on parse failure)
+;; Parse chat completion response JSON, extract assistant message content.
+;; Returns (mv error content): ERROR is nil on success or a string on failure,
+;; and CONTENT is always a string (empty on error).
 ;; Note: Implementation in llm-client-raw.lsp uses kestrel/json-parser
 (defun parse-chat-response (json)
   (declare (xargs :guard (stringp json))
            (ignore json))
   (prog2$ (er hard? 'parse-chat-response "Raw Lisp definition not installed?")
-          ""))
+          (mv nil "")))
 
-(defthm stringp-of-parse-chat-response
-  (stringp (parse-chat-response json)))
+(defthm stringp-of-parse-chat-response-content
+  (stringp (mv-nth 1 (parse-chat-response json)))
+  :rule-classes :type-prescription)
+
+(defthm parse-chat-response-error-type
+  (or (null (mv-nth 0 (parse-chat-response json)))
+      (stringp (mv-nth 0 (parse-chat-response json))))
+  :rule-classes :type-prescription)
 
 ;; Parse models response JSON, extract list of model IDs
 ;; Input: json response string from /v1/models (OpenAI format)
@@ -207,6 +214,20 @@
   (booleanp (http-success-p status))
   :rule-classes :type-prescription)
 
+;; Build an HTTP error message that preserves the response body.
+(defun http-error-message (status body)
+  (declare (xargs :guard (and (natp status) (stringp body))))
+  (concatenate 'string
+               "HTTP error: status "
+               (coerce (explode-nonnegative-integer status 10 nil) 'string)
+               (if (equal body "")
+                   ""
+                 (concatenate 'string ": " body))))
+
+(defthm stringp-of-http-error-message
+  (stringp (http-error-message status body))
+  :rule-classes :type-prescription)
+
 ;; Call LLM chat completion API
 ;;
 ;; Parameters:
@@ -247,13 +268,14 @@
        
        ;; Check for HTTP error status
        ((unless (http-success-p status))
-        (mv (concatenate 'string "HTTP error: status " 
-                        (coerce (explode-nonnegative-integer status 10 nil) 'string))
+        (mv (http-error-message status response-body)
             ""
             state))
        
        ;; Parse the response JSON to extract assistant content
-       (content (parse-chat-response response-body)))
+       ((mv parse-err content) (parse-chat-response response-body))
+       ((when parse-err)
+        (mv parse-err "" state)))
     
     (mv nil content state)))
 
@@ -351,13 +373,14 @@
        
        ;; Check for HTTP error status
        ((unless (http-success-p status))
-        (mv (concatenate 'string "HTTP error: status " 
-                        (coerce (explode-nonnegative-integer status 10 nil) 'string))
+        (mv (http-error-message status response-body)
             ""
             state))
        
        ;; Parse the response JSON to extract assistant content
-       (content (parse-chat-response response-body)))
+       ((mv parse-err content) (parse-chat-response response-body))
+       ((when parse-err)
+        (mv parse-err "" state)))
     
     (mv nil content state)))
 
@@ -403,8 +426,7 @@
        
        ;; Check for HTTP error status
        ((unless (http-success-p status))
-        (mv (concatenate 'string "HTTP error: status " 
-                        (coerce (explode-nonnegative-integer status 10 nil) 'string))
+        (mv (http-error-message status response-body)
             nil
             state))
        
@@ -452,8 +474,7 @@
        
        ;; Check for HTTP error status
        ((unless (http-success-p status))
-        (mv (concatenate 'string "HTTP error: status " 
-                        (coerce (explode-nonnegative-integer status 10 nil) 'string))
+        (mv (http-error-message status response-body)
             nil
             state))
        
@@ -477,11 +498,10 @@
 ;; Default: first loaded completions model that matches any preference string.
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-;; Check if model ID contains a preference substring (case-insensitive would be 
-;; nice but we'll do exact substring for now)
+;; Check if model ID contains a preference substring (case-insensitive).
 (defun model-matches-pref-p (model-id pref)
   (declare (xargs :guard (and (stringp model-id) (stringp pref))))
-  (search pref model-id))
+  (if (str::istrpos pref model-id) t nil))
 
 ;; Find first model matching any of the preferences
 ;; Implementation in raw Lisp uses LOOP for efficiency

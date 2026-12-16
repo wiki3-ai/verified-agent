@@ -7,7 +7,7 @@
 ; - Error handling: errors force must-respond
 ; - State coverage: agent either continues, must respond, or is satisfied
 ;
-; External tools (Oxigraph KG, Qdrant vectors, LLM) accessed via MCP.
+; External tools (LLM providers and ACL2-MCP) are runtime adapters.
 ; ACL2 proves properties about decision logic, not external systems.
 
 (in-package "ACL2")
@@ -300,6 +300,26 @@
          (agent-state->error-state st))
   :hints (("Goal" :in-theory (enable add-tool-result))))
 
+(defthm add-tool-result-preserves-step-counter
+  (equal (agent-state->step-counter (add-tool-result content st))
+         (agent-state->step-counter st))
+  :hints (("Goal" :in-theory (enable add-tool-result))))
+
+(defthm add-tool-result-preserves-max-steps
+  (equal (agent-state->max-steps (add-tool-result content st))
+         (agent-state->max-steps st))
+  :hints (("Goal" :in-theory (enable add-tool-result))))
+
+(defthm add-tool-result-preserves-token-budget
+  (equal (agent-state->token-budget (add-tool-result content st))
+         (agent-state->token-budget st))
+  :hints (("Goal" :in-theory (enable add-tool-result))))
+
+(defthm add-tool-result-preserves-time-budget
+  (equal (agent-state->time-budget (add-tool-result content st))
+         (agent-state->time-budget st))
+  :hints (("Goal" :in-theory (enable add-tool-result))))
+
 (defthm add-tool-result-preserves-has-error-p
   (equal (has-error-p (add-tool-result content st))
          (has-error-p st))
@@ -322,7 +342,7 @@
                      "Tool not permitted or insufficient budget")
                    st))
       :final-answer
-      (mark-done st)
+      (mark-done (update-satisfaction *satisfaction-threshold* st))
       :no-action
       st))
   :guard-hints (("Goal" :in-theory (enable must-respond-p))))
@@ -367,6 +387,126 @@
         can-invoke-tool-p tool-permitted-p
         tool-budget-sufficient-p))))
 
+;; React steps always advance the step counter exactly once.
+(defthm react-step-step-counter
+  (implies (and (agent-action-p action)
+                (tool-spec-p tool)
+                (agent-state-p st))
+           (equal (agent-state->step-counter (react-step action tool st))
+                  (1+ (agent-state->step-counter st))))
+  :hints (("Goal" :in-theory (enable react-step increment-step
+                                      deduct-tool-cost set-error mark-done
+                                      update-satisfaction))))
+
+(defthm prepare-react-step-step-counter
+  (implies (and (agent-action-p action)
+                (tool-spec-p tool)
+                (stringp assistant-msg)
+                (agent-state-p st))
+           (equal (agent-state->step-counter
+                   (prepare-react-step action tool assistant-msg st))
+                  (1+ (agent-state->step-counter st))))
+  :hints (("Goal" :in-theory (enable prepare-react-step
+                                      react-step-step-counter))))
+
+(defthm prepare-react-step-max-steps
+  (implies (and (agent-action-p action)
+                (tool-spec-p tool)
+                (stringp assistant-msg)
+                (agent-state-p st))
+           (equal (agent-state->max-steps
+                   (prepare-react-step action tool assistant-msg st))
+                  (agent-state->max-steps st)))
+  :hints (("Goal" :in-theory (enable prepare-react-step react-step
+                                      increment-step deduct-tool-cost
+                                      set-error mark-done
+                                      update-satisfaction))))
+
+;; Exact error behavior for a tool-call preflight.
+(defthm prepare-react-step-tool-call-has-error-iff
+  (implies (and (agent-action-p action)
+                (agent-action-case action :tool-call)
+                (tool-spec-p tool)
+                (stringp assistant-msg)
+                (agent-state-p st)
+                (not (must-respond-p st)))
+           (equal (has-error-p
+                   (prepare-react-step action tool assistant-msg st))
+                  (not (can-invoke-tool-p
+                        tool
+                        (increment-step
+                         (add-assistant-msg assistant-msg st))))))
+  :hints (("Goal" :in-theory
+           (enable prepare-react-step react-step has-error-p must-respond-p set-error
+                   can-invoke-tool-p tool-permitted-p
+                   tool-budget-sufficient-p deduct-tool-cost
+                   increment-step add-assistant-msg))))
+
+;; A final answer marks the agent done and forces it to respond.
+(defthm prepare-react-step-final-answer-marks-done
+  (implies (and (agent-action-p action)
+                (agent-action-case action :final-answer)
+                (tool-spec-p tool)
+                (stringp assistant-msg)
+                (agent-state-p st))
+           (and (agent-state->done
+                 (prepare-react-step action tool assistant-msg st))
+                (must-respond-p
+                 (prepare-react-step action tool assistant-msg st))))
+  :hints (("Goal" :in-theory
+           (enable prepare-react-step react-step mark-done
+                   update-satisfaction must-respond-p))))
+
+;; Completing an error-free tool call records its result.
+(defthm complete-react-step-tool-call-adds-result
+  (implies (and (agent-action-p action)
+                (agent-action-case action :tool-call)
+                (stringp tool-result)
+                (agent-state-p st)
+                (not (has-error-p st)))
+           (equal (complete-react-step action tool-result st)
+                  (add-tool-result tool-result st)))
+  :hints (("Goal" :in-theory (enable complete-react-step))))
+
+;; Completing a non-tool action or a failed preflight leaves the state alone.
+(defthm complete-react-step-preserves-state-unless-tool-call
+  (implies (and (agent-action-p action)
+                (stringp tool-result)
+                (agent-state-p st)
+                (or (not (agent-action-case action :tool-call))
+                    (has-error-p st)))
+           (equal (complete-react-step action tool-result st)
+                  (agent-state-fix st)))
+  :hints (("Goal" :in-theory (enable complete-react-step))))
+
+;; Completing a step never changes the done/error/step bookkeeping.
+(defthm complete-react-step-preserves-done
+  (implies (and (agent-action-p action)
+                (stringp tool-result)
+                (agent-state-p st))
+           (equal (agent-state->done
+                   (complete-react-step action tool-result st))
+                  (agent-state->done st)))
+  :hints (("Goal" :in-theory (enable complete-react-step))))
+
+(defthm complete-react-step-preserves-error-state
+  (implies (and (agent-action-p action)
+                (stringp tool-result)
+                (agent-state-p st))
+           (equal (agent-state->error-state
+                   (complete-react-step action tool-result st))
+                  (agent-state->error-state st)))
+  :hints (("Goal" :in-theory (enable complete-react-step))))
+
+(defthm complete-react-step-preserves-step-counter
+  (implies (and (agent-action-p action)
+                (stringp tool-result)
+                (agent-state-p st))
+           (equal (agent-state->step-counter
+                   (complete-react-step action tool-result st))
+                  (agent-state->step-counter st)))
+  :hints (("Goal" :in-theory (enable complete-react-step))))
+
 ;; Convenience transition for pure callers that already have a tool result.
 (define react-step-with-conversation ((action agent-action-p)
                                       (tool tool-spec-p)
@@ -400,6 +540,68 @@
                 (natp (agent-state->time-budget (deduct-tool-cost tool st)))))
   :hints (("Goal" :in-theory (enable deduct-tool-cost))))
 
+;; Exact post-deduction budgets: saturating subtraction never has another case.
+(defthm deduct-tool-cost-token-budget
+  (implies (and (tool-spec-p tool)
+                (agent-state-p st))
+           (equal (agent-state->token-budget (deduct-tool-cost tool st))
+                  (nfix (- (agent-state->token-budget st)
+                           (tool-spec->token-cost tool)))))
+  :hints (("Goal" :in-theory (enable deduct-tool-cost))))
+
+(defthm deduct-tool-cost-time-budget
+  (implies (and (tool-spec-p tool)
+                (agent-state-p st))
+           (equal (agent-state->time-budget (deduct-tool-cost tool st))
+                  (nfix (- (agent-state->time-budget st)
+                           (tool-spec->time-cost tool)))))
+  :hints (("Goal" :in-theory (enable deduct-tool-cost))))
+
+;; Deduction cannot increase either budget.
+(defthm deduct-tool-cost-does-not-increase-budgets
+  (implies (and (tool-spec-p tool)
+                (agent-state-p st))
+           (and (<= (agent-state->token-budget (deduct-tool-cost tool st))
+                    (agent-state->token-budget st))
+                (<= (agent-state->time-budget (deduct-tool-cost tool st))
+                    (agent-state->time-budget st))))
+  :hints (("Goal" :in-theory (enable deduct-tool-cost)))
+  :rule-classes :linear)
+
+;; When a tool is authorized its cost is actually subtracted exactly.
+(defthm deduct-tool-cost-exact-when-authorized
+  (implies (and (tool-spec-p tool)
+                (agent-state-p st)
+                (can-invoke-tool-p tool st))
+           (and (equal (agent-state->token-budget (deduct-tool-cost tool st))
+                       (- (agent-state->token-budget st)
+                          (tool-spec->token-cost tool)))
+                (equal (agent-state->time-budget (deduct-tool-cost tool st))
+                       (- (agent-state->time-budget st)
+                          (tool-spec->time-cost tool)))))
+  :hints (("Goal" :in-theory (enable deduct-tool-cost
+                                      can-invoke-tool-p
+                                      tool-budget-sufficient-p))))
+
+;; Full characterization of authorization.
+(defthm can-invoke-tool-p-iff
+  (implies (and (tool-spec-p tool)
+                (agent-state-p st))
+           (equal (can-invoke-tool-p tool st)
+                  (and (access-sufficient-p
+                        (tool-spec->required-access tool)
+                        (agent-state->file-access st))
+                       (or (not (tool-spec->requires-execute tool))
+                           (agent-state->execute-allowed st))
+                       (<= (tool-spec->token-cost tool)
+                           (agent-state->token-budget st))
+                       (<= (tool-spec->time-cost tool)
+                           (agent-state->time-budget st)))))
+  :hints (("Goal" :in-theory (enable can-invoke-tool-p
+                                      tool-permitted-p
+                                      tool-budget-sufficient-p
+                                      access-sufficient-p))))
+
 ;; Theorem: step counter increases after increment
 (defthm step-increases-after-increment
   (implies (agent-state-p st)
@@ -423,6 +625,45 @@
                (>= (agent-state->satisfaction st) *satisfaction-threshold*)))
   :hints (("Goal" :in-theory (enable must-respond-p should-continue-p)))
   :rule-classes nil)
+
+;; Strengthened form: exactly one of respond, continue, or satisfied applies.
+(defthm continue-respond-partition-exclusive
+  (implies (agent-state-p st)
+           (let ((respond (must-respond-p st))
+                 (continue (should-continue-p st))
+                 (satisfied (and (not (must-respond-p st))
+                                 (>= (agent-state->satisfaction st)
+                                     *satisfaction-threshold*))))
+             (and (or respond continue satisfied)
+                  (not (and respond continue))
+                  (not (and respond satisfied))
+                  (not (and continue satisfied)))))
+  :hints (("Goal" :in-theory (enable must-respond-p should-continue-p)))
+  :rule-classes nil)
+
+;; Continuing always leaves at least one step of fuel.
+(defthm should-continue-implies-positive-remaining-steps
+  (implies (and (agent-state-p st)
+                (should-continue-p st))
+           (< 0 (remaining-steps st)))
+  :hints (("Goal" :in-theory (enable should-continue-p
+                                      must-respond-p
+                                      remaining-steps))))
+
+;; Preparing a React step consumes exactly one unit of remaining fuel.
+(defthm remaining-steps-decreases-after-prepare-react-step
+  (implies (and (agent-action-p action)
+                (tool-spec-p tool)
+                (stringp assistant-msg)
+                (agent-state-p st)
+                (< (agent-state->step-counter st)
+                   (agent-state->max-steps st)))
+           (< (remaining-steps
+               (prepare-react-step action tool assistant-msg st))
+              (remaining-steps st)))
+  :hints (("Goal" :in-theory (enable remaining-steps
+                                      prepare-react-step-step-counter
+                                      prepare-react-step-max-steps))))
 
 ;; Theorem: error state forces must-respond
 (defthm error-state-forces-must-respond

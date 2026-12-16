@@ -1,14 +1,15 @@
 ; Chat - Interactive Chat Interface
 ; ==================================
-; Load this file, then use (chat "your message") to interact.
+; Load this file, then use (chat-setup) and (chat "your message").
 ;
 ; Usage:
 ;   cd src
 ;   acl2
 ;   (ld "chat.lisp")
+;   (chat-setup) ; discover the local model and connect to ACL2-MCP
 ;   (chat "Hello!")
 ;   (chat "Can you compute factorial of 5?")
-;   (chat-reset)  ; to start fresh
+;   (chat-reset)  ; to start a fresh conversation
 
 (in-package "ACL2")
 
@@ -16,4 +17,4 @@
               :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador) 
                       (:http-json) (:llm-client) (:mcp-client)))
 
-;; Session is ready - use (chat "...") to interact
+;; Loading performs no network I/O; run (chat-setup) before using (chat ...)

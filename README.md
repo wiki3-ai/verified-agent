@@ -38,18 +38,26 @@ All theorems are in [verified-agent.lisp](src/verified-agent.lisp) unless noted 
 | Theorem | What It Proves |
 |---------|----------------|
 | `permission-safety` | A permitted invocation satisfies the tool permission predicate |
+| `can-invoke-tool-p-iff` | Full characterization of authorization in terms of access, execute, and both budgets |
 | `prepare-react-step-authorizes-tool-call` | A tool-call preflight with no policy error satisfies permission and budget checks |
+| `prepare-react-step-tool-call-has-error-iff` | Tool-call preflight errors exactly when authorization fails |
 | `budget-bounds-after-deduct` | Budgets remain non-negative after deduction |
+| `deduct-tool-cost-exact-when-authorized` | Authorized tool costs are subtracted exactly |
+| `deduct-tool-cost-does-not-increase-budgets` | Deduction never increases either budget |
 | `termination-by-max-steps` | Reaching max-steps forces agent to respond |
+| `prepare-react-step-step-counter` | Preparing a step increments the step counter exactly once |
 | `remaining-steps-decreases-after-increment` | Step counter progress guarantees termination |
+| `remaining-steps-decreases-after-prepare-react-step` | Prepared steps consume one unit of remaining fuel |
+| `should-continue-implies-positive-remaining-steps` | Continuing requires positive remaining steps |
 | `error-state-forces-must-respond` | Internal errors halt the agent |
 
 ### State Partitioning
 
 | Theorem | What It Proves |
 |---------|----------------|
-| `continue-respond-partition` | Agent is always in exactly one of: must-respond, should-continue, or satisfied |
+| `continue-respond-partition-exclusive` | Exactly one of must-respond, should-continue, or satisfied with a non-terminal state holds |
 | `step-increases-after-increment` | Step counter strictly increases each iteration |
+| `prepare-react-step-final-answer-marks-done` | Final answers mark the agent done and force a response |
 
 ### Conversation Safety (tool results don't break the agent)
 
@@ -58,6 +66,8 @@ All theorems are in [verified-agent.lisp](src/verified-agent.lisp) unless noted 
 | `add-tool-result-preserves-error-state` | Tool results don't change internal error state |
 | `add-tool-result-preserves-has-error-p` | Tool results don't affect error status |
 | `add-tool-result-preserves-done` | Tool results don't change done flag |
+| `complete-react-step-tool-call-adds-result` | Error-free tool calls record their result |
+| `complete-react-step-preserves-state-unless-tool-call` | Non-tool or failed steps leave state unchanged |
 | `add-assistant-msg-preserves-must-respond-p` | Assistant messages don't change termination status |
 
 ### Context Management ([context-manager.lisp](src/context-manager.lisp))
@@ -66,6 +76,8 @@ All theorems are in [verified-agent.lisp](src/verified-agent.lisp) unless noted 
 |---------|----------------|
 | `truncate-preserves-system-prompt` | System message survives context truncation |
 | `truncate-to-fit-length-bound` | Truncated list never exceeds original length |
+| `truncate-to-fit-fits` | Truncation produces a list fitting the token budget when the system prompt fits |
+| `truncate-output-length-bound` | Tool-output truncation never exceeds `max-chars` |
 | `drop-oldest-until-fit-is-sublist` | Dropped messages are a sublist of original |
 | `add-message-returns-list` | Adding messages preserves list type |
 
@@ -270,25 +282,28 @@ running it continues without code execution (see the note in step 3).
 Start LM Studio with a model loaded, then in ACL2:
 
 ```lisp
+(ld "chat.lisp")
+(chat-setup)   ; discover the model and connect to ACL2-MCP (runtime only)
+(chat "Hello!")
+```
+
+To run the fixed demonstration queries instead:
+
+```lisp
 (ld "chat-demo.lisp")
-(interactive-chat-loop *agent-v1* *model-id* state)
+(chat-demo state)   ; all network I/O happens when this is invoked
 ```
 
 ### 4b. Alternative: Use OpenAI (Cloud Provider)
 
-You can use OpenAI instead of a local LLM:
+Export `OPENAI_API_KEY` on the host (forwarded into the container) and run:
 
 ```lisp
 (ld "chat-openai.lisp")
-
-;; Quick start with your API key
-(chat-with-openai "sk-your-api-key-here" state)
-
-;; Or use GPT-4o for best results
-(chat-with-gpt4o "sk-your-api-key-here" state)
+(chat-openai state)
 ```
 
-Available models: `gpt-4o`, `gpt-4o-mini`, `gpt-4-turbo`, `gpt-3.5-turbo`, etc.
+The model defaults to `gpt-5-mini`; change `*openai-model*` to use another model.
 
 ## Architecture
 
