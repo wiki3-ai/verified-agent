@@ -509,8 +509,8 @@
 
 (defun write-notebook (cells kernel-type output-stream)
   "Write a complete Jupyter notebook."
-  (let ((kernel-name (if (eq kernel-type :acl2) "acl2" "common-lisp"))
-        (kernel-display (if (eq kernel-type :acl2) "ACL2" "Common Lisp"))
+  (let ((kernel-name (if (eq kernel-type :acl2) "acl2-sbcl" "common-lisp_sbcl"))
+        (kernel-display (if (eq kernel-type :acl2) "ACL2 (SBCL)" "Common Lisp (SBCL)"))
         (language-name (if (eq kernel-type :acl2) "acl2" "common-lisp")))
     
     (write-string "{" output-stream)

@@ -123,6 +123,11 @@ acl2-mcp-install                       # installs the ACL2 Jupyter kernelspec
 
 Set `ACL2` and `ACL2_SYSTEM_BOOKS` if they are not already in the environment.
 
+The dev container also links the image's `acl2-language` VS Code extension
+(`/opt/acl2/vscode-extensions/acl2-language`) for ACL2 syntax highlighting and
+the ACL2 events notebook renderer. Generated notebooks target the `acl2-sbcl`
+kernelspec provisioned above (and `common-lisp_sbcl` for Common Lisp).
+
 > The ACL2-side client (`src/mcp-client.lisp`, for an ACL2 agent that calls
 > MCP itself) speaks Streamable HTTP. If you want to try that, put `mcp-proxy`
 > in front of the stdio server (it pins `mcp<2`, so use a separate venv):
@@ -150,7 +155,7 @@ variable names are in the repo, and `.env`/`.env.*` are gitignored. Then in
 ACL2:
 
 ```lisp
-(ld "chat-unsloth.lisp")
+(ld "src/chat-unsloth.lisp")
 (unsloth-list-models state)   ; verify connectivity and list model ids
 (chat-unsloth state)
 ```

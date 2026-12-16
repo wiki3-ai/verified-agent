@@ -65,6 +65,21 @@ else
     echo "Warning: ACL2 not found at ${ACL2}; skipping kernelspec provisioning"
 fi
 
+# --- ACL2 VS Code language + notebook renderer extension ---
+# The image places the extension at /opt/acl2/vscode-extensions/acl2-language;
+# VS Code discovers it when it is linked into the remote extensions folder.
+# This is the same setup upstream's acl2-jupyter devcontainer performs in its
+# postCreateCommand, which our script replaces.
+if [ -d /opt/acl2/vscode-extensions/acl2-language ]; then
+    echo ""
+    echo "Linking ACL2 VS Code extension..."
+    EXTENSIONS_DIR="${HOME}/.vscode-server/extensions"
+    mkdir -p "${EXTENSIONS_DIR}"
+    ln -sfn /opt/acl2/vscode-extensions/acl2-language \
+        "${EXTENSIONS_DIR}/acl2-jupyter.acl2-language-0.1.0" || true
+    echo "✓ ACL2 extension linked"
+fi
+
 # --- Add cargo to bashrc if not present ---
 if ! grep -q 'source.*\.cargo/env' ~/.bashrc 2>/dev/null; then
     echo '' >> ~/.bashrc

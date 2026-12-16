@@ -110,7 +110,7 @@ check-community-books:
 	if [ "$$all_ok" = true ]; then \
 		echo "All community books are certified."; \
 	else \
-		echo "Some books need certification. Run: make cert-community-books"; \
+		echo "Some books need certification. Run: make certify-community-books"; \
 	fi
 
 # Run Python tests for acl2-mcp (needs ACL2 set for the acl2-marked tests)
@@ -124,73 +124,6 @@ install-deps:
 # Install the ACL2 Jupyter kernelspec + parinfer library used by acl2-mcp
 install-mcp-kernel:
 	acl2-mcp-install
-
-# =============================================================================
-# ACL2 Bridge SBCL Port (from PR #1882)
-# =============================================================================
-# Merges the SBCL port of ACL2 Bridge from:
-# https://github.com/acl2/acl2/pull/1882
-#
-# This adds support for running ACL2 Bridge on SBCL (in addition to CCL)
-
-BRIDGE_PR_REPO := https://github.com/jimwhite/acl2.git
-BRIDGE_PR_BRANCH := bridge2sbcl
-BRIDGE_DIR := $(ACL2_SYSTEM_BOOKS)/centaur/bridge
-BRIDGE_FILES := books/centaur/bridge/bridge-sbcl-raw.lsp books/centaur/bridge/top.lisp
-
-# Download and install ACL2 Bridge SBCL files from PR #1882 using git
-# Uses sparse checkout to fetch only the bridge directory
-install-bridge-sbcl:
-	@if [ -z "$$ACL2_SYSTEM_BOOKS" ]; then \
-		echo "Error: ACL2_SYSTEM_BOOKS environment variable not set"; \
-		echo "Set it to your ACL2 books directory, e.g.:"; \
-		echo "  export ACL2_SYSTEM_BOOKS=/path/to/acl2/books"; \
-		exit 1; \
-	fi
-	@echo "Installing ACL2 Bridge SBCL port from PR #1882..."
-	@echo "Using sparse checkout to fetch bridge files..."
-	@rm -rf /tmp/acl2-bridge-pr
-	git clone --depth 1 --filter=blob:none --sparse \
-		$(BRIDGE_PR_REPO) -b $(BRIDGE_PR_BRANCH) /tmp/acl2-bridge-pr
-	cd /tmp/acl2-bridge-pr && git sparse-checkout set books/centaur/bridge
-	@echo ""
-	@echo "Copying files to $(BRIDGE_DIR)..."
-	cp /tmp/acl2-bridge-pr/books/centaur/bridge/bridge-sbcl-raw.lsp "$(BRIDGE_DIR)/"
-	cp /tmp/acl2-bridge-pr/books/centaur/bridge/top.lisp "$(BRIDGE_DIR)/"
-	@echo "  ✓ bridge-sbcl-raw.lsp"
-	@echo "  ✓ top.lisp"
-	@rm -rf /tmp/acl2-bridge-pr
-	cert.pl $(BRIDGE_DIR)/top.lisp
-	@echo ""
-	@echo "ACL2 Bridge SBCL port installed successfully!"
-
-
-# Check if ACL2 Bridge SBCL files are installed
-check-bridge-sbcl:
-	@if [ -z "$$ACL2_SYSTEM_BOOKS" ]; then \
-		echo "Error: ACL2_SYSTEM_BOOKS environment variable not set"; \
-		exit 1; \
-	fi
-	@echo "Checking ACL2 Bridge SBCL installation..."
-	@if [ -f "$(BRIDGE_DIR)/bridge-sbcl-raw.lsp" ]; then \
-		echo "  ✓ bridge-sbcl-raw.lsp"; \
-	else \
-		echo "  ✗ bridge-sbcl-raw.lsp (not found)"; \
-	fi
-	@if grep -q "bridge-sbcl-raw.lsp" "$(BRIDGE_DIR)/top.lisp" 2>/dev/null; then \
-		echo "  ✓ top.lisp (has SBCL support)"; \
-	else \
-		echo "  ✗ top.lisp (missing SBCL support)"; \
-	fi
-
-# Certify ACL2 Bridge (requires quicklisp books on SBCL)
-certify-bridge:
-	@if [ -z "$$ACL2_SYSTEM_BOOKS" ]; then \
-		echo "Error: ACL2_SYSTEM_BOOKS environment variable not set"; \
-		exit 1; \
-	fi
-	@echo "Certifying ACL2 Bridge..."
-	cd "$(BRIDGE_DIR)" && cert.pl top.lisp
 
 # =============================================================================
 # Rust and Parinfer Setup
@@ -238,23 +171,20 @@ cargo-run:
 # Help
 help:
 	@echo "Available targets:"
-	@echo "  all                   - Same as certify-all"
-	@echo "  certify               - Same as certify-all"
-	@echo "  certify-all           - Certify all books including runtime"
+	@echo "  all                   - Certify community books and src/ books"
+	@echo "  certify               - Certify community books and src/ books"
 	@echo "  certify-src           - Certify books in src/ directory"
-	@echo "  certify-community-books - certify-src and certify-community-books"
+	@echo "  certify-community-books - Certify required ACL2 community books"
 	@echo "  check-community-books - Check which community books are certified"
 	@echo "  notebooks             - Generate Jupyter notebooks from .lisp files"
 	@echo "  clean                 - Remove certification artifacts"
 	@echo "  clean-notebooks       - Remove generated notebooks"
 	@echo "  clean-all             - Remove all generated files"
-	@echo "  test                  - Run Python tests"
-	@echo "  install-deps          - Install Python dependencies"
+	@echo "  test                  - Run acl2-mcp Python tests"
+	@echo "  install-deps          - Install acl2-mcp Python package"
+	@echo "  install-mcp-kernel    - Provision ACL2 Jupyter kernelspec"
 	@echo "  install-rust          - Install Rust toolchain"
 	@echo "  install-parinfer      - Install parinfer-rust CLI"
 	@echo "  test-parinfer         - Test parinfer-rust installation"
 	@echo "  cargo-run CMD=...     - Run a command with Cargo environment"
-	@echo "  install-bridge-sbcl   - Install ACL2 Bridge SBCL port (PR #1882)"
-	@echo "  check-bridge-sbcl     - Check if Bridge SBCL files are installed"
-	@echo "  certify-bridge        - Certify ACL2 Bridge book"
 
