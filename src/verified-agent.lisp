@@ -159,6 +159,16 @@
 ;;; Part 8: State Transition Functions
 ;;;============================================================================
 
+(define deduct-llm-token-cost ((token-cost natp) (st agent-state-p))
+  :returns (new-st agent-state-p)
+  (change-agent-state st
+    :token-budget (nfix (- (agent-state->token-budget st) (nfix token-cost)))))
+
+(defthm deduct-llm-token-cost-budget
+  (equal (agent-state->token-budget (deduct-llm-token-cost token-cost st))
+         (nfix (- (agent-state->token-budget st) (nfix token-cost))))
+  :hints (("Goal" :in-theory (enable deduct-llm-token-cost))))
+
 ;; Deduct tool cost from budgets
 (define deduct-tool-cost ((tool tool-spec-p) (st agent-state-p))
   :returns (new-st agent-state-p)

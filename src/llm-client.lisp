@@ -20,6 +20,7 @@
 (include-book "std/strings/istrpos" :dir :system)
 (include-book "kestrel/json-parser/parse-json" :dir :system)
 ; (depends-on "llm-client-raw.lsp")
+; (depends-on "llm-usage-raw.lsp")
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Configuration
@@ -105,6 +106,20 @@
   (or (null (mv-nth 0 (parse-chat-response json)))
       (stringp (mv-nth 0 (parse-chat-response json))))
   :rule-classes :type-prescription)
+
+(defun parse-chat-usage (json)
+  (declare (xargs :guard (stringp json))
+           (ignore json))
+  (prog2$ (er hard? 'parse-chat-usage "Raw Lisp definition not installed?")
+          nil))
+
+(defthm natp-or-null-of-parse-chat-usage
+  (or (natp (parse-chat-usage json))
+      (null (parse-chat-usage json)))
+  :rule-classes :type-prescription)
+
+(defttag :llm-client)
+(include-raw "llm-usage-raw.lsp" :host-readtable t)
 
 ;; Parse models response JSON, extract list of model IDs
 ;; Input: json response string from /v1/models (OpenAI format)
@@ -288,11 +303,12 @@
 ;;   messages - Conversation history as chat-message-list
 ;;   state    - ACL2 state
 ;;
-;; Returns: (mv error response state)
+;; Returns: (mv error response usage state)
 ;;   error    - NIL on success, error string on failure
 ;;   response - Assistant's response content (stringp, empty on error)
+;;   usage    - Provider-reported total tokens, or NIL when unavailable
 ;;   state    - Updated state
-(defun llm-chat-completion-with-provider (config messages state)
+(defun llm-chat-completion-with-provider-and-usage (config messages state)
   (declare (xargs :guard (and (llm-provider-config-p config)
                               (chat-message-list-p messages))
                   :stobjs state
@@ -303,12 +319,12 @@
        
        ;; Validate config
        ((when (equal endpoint ""))
-        (mv "Provider config missing endpoint" "" state))
+        (mv "Provider config missing endpoint" "" nil state))
        ((when (equal model ""))
-        (mv "Provider config missing model" "" state))
+        (mv "Provider config missing model" "" nil state))
        ((when (and (provider-requires-api-key-p config)
                    (equal (llm-provider-config->api-key config) "")))
-        (mv "Provider requires API key but none configured" "" state))
+        (mv "Provider requires API key but none configured" "" nil state))
        
        ;; Serialize the request to JSON
        (request-json (serialize-chat-request model messages))
@@ -330,20 +346,31 @@
        
        ;; Check for network/connection errors
        ((when err)
-        (mv err "" state))
+        (mv err "" nil state))
        
        ;; Check for HTTP error status
        ((unless (http-success-p status))
         (mv (http-error-message status response-body)
             ""
+          nil
             state))
        
        ;; Parse the response JSON to extract assistant content
+         (usage (parse-chat-usage response-body))
        ((mv parse-err content) (parse-chat-response response-body))
        ((when parse-err)
-        (mv parse-err "" state)))
+        (mv parse-err "" usage state)))
     
-    (mv nil content state)))
+      (mv nil content usage state)))
+
+    (defun llm-chat-completion-with-provider (config messages state)
+      (declare (xargs :guard (and (llm-provider-config-p config)
+                    (chat-message-list-p messages))
+              :stobjs state))
+      (mv-let (err response usage state)
+      (llm-chat-completion-with-provider-and-usage config messages state)
+      (declare (ignore usage))
+      (mv err response state)))
 
 ;; Return type theorems for llm-chat-completion-with-provider
 (defthm stringp-of-llm-chat-completion-with-provider-response
@@ -496,7 +523,6 @@
 ;; Trust tag and raw Lisp inclusion for serialization functions
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defttag :llm-client)
 (include-raw "llm-client-raw.lsp"
              :host-readtable t)
 

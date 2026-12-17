@@ -89,7 +89,7 @@ An ACL2/FTY-verified ReAct decision and state-transition core with an executable
 5. The runtime calls ACL2-MCP over HTTP only when preparation returns no agent error. This HTTP client is separate from VS Code's stdio MCP connection.
 6. `complete-react-step` records the MCP result, then the loop continues until the final-answer action or the agent's stop conditions. Exhausted budgets/steps are recorded with `:resource-exhausted` / `:max-iterations`.
 
-Theorems prove properties of the transition functions, including that a successful tool-call preflight implies `can-invoke-tool-p`. The `chat-lib` loop, code-fence parser, ACL2-MCP transport, and provider responses remain executable integration code; they are not proved as one end-to-end ACL2 function. Tool costs are fixed estimates, and LLM token usage is not currently deducted from `token-budget`.
+Theorems prove properties of the transition functions, including that a successful tool-call preflight implies `can-invoke-tool-p`. The `chat-lib` loop, code-fence parser, ACL2-MCP transport, and provider responses remain executable integration code; they are not proved as one end-to-end ACL2 function. Tool costs are fixed estimates. The loop deducts provider-reported `usage.total_tokens`, or estimates successful calls without valid usage from input and output character counts. Deductions happen after the request, so one call can exceed the remaining budget; failed calls without usage cannot be charged precisely.
 
 ### File Overview
 

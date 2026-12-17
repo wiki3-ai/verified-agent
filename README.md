@@ -27,7 +27,11 @@ properties; the chat loop is executable ACL2 program code, not a fully proved
 end-to-end ReAct implementation. It parses fenced code from provider text and
 calls `prepare-react-step` before dispatching an MCP tool. ACL2-MCP/HTTP,
 provider responses, and the tool-cost estimates are outside the formal proof.
-LLM token usage is not currently deducted from the agent's token budget.
+The loop deducts provider-reported `usage.total_tokens` for each LLM call;
+when successful responses omit valid usage, it estimates input and output
+tokens from character counts. Usage is charged after the call, so a single
+request can exceed the remaining budget. Failed calls without usage cannot be
+accounted for precisely.
 
 ## Proven Properties
 
@@ -42,6 +46,7 @@ All theorems are in [verified-agent.lisp](src/verified-agent.lisp) unless noted 
 | `prepare-react-step-authorizes-tool-call` | A tool-call preflight with no policy error satisfies permission and budget checks |
 | `prepare-react-step-tool-call-has-error-iff` | Tool-call preflight errors exactly when authorization fails |
 | `budget-bounds-after-deduct` | Budgets remain non-negative after deduction |
+| `deduct-llm-token-cost-budget` | LLM token deductions saturate at zero |
 | `deduct-tool-cost-exact-when-authorized` | Authorized tool costs are subtracted exactly |
 | `deduct-tool-cost-does-not-increase-budgets` | Deduction never increases either budget |
 | `termination-by-max-steps` | Reaching max-steps forces agent to respond |
@@ -167,6 +172,25 @@ the MCP 2.x `Server` API and shares the main `.venv` with `acl2-mcp`:
 ```bash
 pip install -e 'acl2-kg-mcp[dev]' langchain-ollama
 ```
+
+### ACL2 KG Browser
+
+The KG browser provides notebook, symbol, and summary browsing and search.
+It uses the same Weaviate database as `acl2-kg-mcp`. With the dependencies
+above installed and Weaviate running, start it from the project root:
+
+```bash
+python utils/kg_browser.py
+```
+
+Open http://127.0.0.1:5000. The browser binds to localhost by default;
+`--host` and `--port` change the listener. Set `WEAVIATE_HOST`,
+`WEAVIATE_HTTP_PORT`, and `WEAVIATE_GRPC_PORT` to override the defaults
+`host.docker.internal`, `8080`, and `50051`. Semantic search also requires
+the Weaviate vectorizer described below.
+
+The browser and its templates are adapted from
+[pup](https://github.com/jimwhite/pup/tree/e9d7d9afb5a0af92b4a89d302842ea6bcfa221dc/scripts).
 
 The KG data is **not** in this repo. It lives in the Weaviate data volume
 (`weaviate_data`, ~14.5k notebooks / 507k cells / 403k symbols / 15k

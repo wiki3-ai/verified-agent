@@ -86,7 +86,7 @@ verified-agent/
 - ACL2 proves properties of pure state transitions and their predicates.
 - `chat-lib.lisp` parses fenced code from provider text, runs `prepare-react-step`, and dispatches ACL2-MCP only when preparation returns no agent error.
 - `mcp-client.lisp` uses MCP 2.x Streamable HTTP (`2026-07-28`, stateless per-request envelope, no `Mcp-Session-Id`); VS Code separately launches acl2-mcp over stdio for the assistant, and the ACL2 agent needs `acl2-mcp --http-port 8000` only when code execution is enabled.
-- Provider parsing, HTTP/MCP behavior, full loop composition, and estimated tool costs are outside the ACL2 proofs. LLM token usage is not charged to `token-budget` yet.
+- Provider parsing, HTTP/MCP behavior, full loop composition, and estimated costs are outside the ACL2 proofs. The loop deducts reported LLM `usage.total_tokens`, or estimates successful calls when usage is unavailable; deductions happen after calls, so budgets are not hard provider-side limits.
 
 ## Design Principles
 

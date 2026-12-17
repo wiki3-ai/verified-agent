@@ -50,7 +50,7 @@ Be concise. Show your reasoning.")
 (defconst *default-agent-config*
   (make-agent-state 
     :max-steps 20              ; Allow up to 20 conversation turns
-    :token-budget 50000        ; Token budget for tool calls
+    :token-budget 50000        ; Token budget for LLM and tool calls
     :time-budget 3600          ; 1 hour time budget
     :file-access 1             ; Read access to files
     :execute-allowed t         ; Code execution enabled
@@ -262,8 +262,15 @@ Be concise. Show your reasoning.")
     (if (zp max-steps)
         (prog2$ (cw "~%[Max steps reached]~%")
                 (mv (set-error (error-kind-max-iterations) agent-st) state))
-      (mv-let (err response state)
-      (llm-chat-completion-with-provider provider-config (get-messages agent-st) state)
+      (mv-let (err response usage state)
+      (llm-chat-completion-with-provider-and-usage provider-config (get-messages agent-st) state)
+      (let ((agent-st (deduct-llm-token-cost
+                       (if (natp usage)
+                           usage
+                         (if err 0
+                           (+ (messages-token-estimate (get-messages agent-st))
+                              (estimate-tokens (length response)))))
+                       agent-st)))
       (if err
           (prog2$ (cw "~%LLM Error: ~s0~%" err)
                   (mv (set-error (error-kind-tool-error 'llm err) agent-st) state))
@@ -272,8 +279,15 @@ Be concise. Show your reasoning.")
           (let* ((action (if found?
                              (agent-action-tool-call 'acl2-evaluate code)
                            (agent-action-final-answer response)))
-                 (prepared (prepare-react-step
-                            action *chat-tool-acl2-evaluate* response agent-st)))
+                 (prepared (if (must-respond-p agent-st)
+                               (let ((recorded (increment-step
+                                                (add-assistant-msg response agent-st))))
+                                 (if found?
+                                     (set-error (error-kind-resource-exhausted) recorded)
+                                   (mark-done (update-satisfaction
+                                               *satisfaction-threshold* recorded))))
+                             (prepare-react-step
+                              action *chat-tool-acl2-evaluate* response agent-st))))
             (prog2$ (cw "~%Assistant: ~s0~%" response)
               (cond
                ((has-error-p prepared)
@@ -295,7 +309,7 @@ Be concise. Show your reasoning.")
                                              tool-result)))
                       (prog2$ (cw "~%Result: ~s0~%" display-result)
                         (react-loop-with-provider
-                         new-agent provider-config mcp-conn (1- max-steps) state)))))))))))))))
+                         new-agent provider-config mcp-conn (1- max-steps) state))))))))))))))))
 
 (defun reset-agent-turn (agent-st)
   "Reset per-turn control state while preserving conversation and budgets."
