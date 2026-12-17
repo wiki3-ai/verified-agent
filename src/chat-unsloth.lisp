@@ -13,8 +13,8 @@
 ;
 ; Usage:
 ;   cd src
-;   acl2
-;   (ld "chat-unsloth.lisp")
+;   rlwrap acl2
+;   (include-book "chat-unsloth" :ttags all)
 ;   (unsloth-list-models state)     ; check connectivity and model ids
 ;   (chat-unsloth state)
 

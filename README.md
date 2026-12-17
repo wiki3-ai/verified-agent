@@ -273,7 +273,7 @@ variable names are in the repo, and `.env`/`.env.*` are gitignored. Then in
 ACL2:
 
 ```lisp
-(ld "src/chat-unsloth.lisp")
+(include-book "chat-unsloth" :ttags all)
 (unsloth-list-models state)   ; verify connectivity and list model ids
 (chat-unsloth state)
 ```
