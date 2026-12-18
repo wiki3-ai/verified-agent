@@ -22,7 +22,7 @@
 
 (include-book "chat-lib"
               :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador) 
-                      (:http-json) (:llm-client) (:mcp-client)))
+          (:http-json) (:llm-client) (:mcp-client) (:chat-loop)))
 
 ;;;============================================================================
 ;;; OpenAI Configuration (uses OPENAI_API_KEY env var)

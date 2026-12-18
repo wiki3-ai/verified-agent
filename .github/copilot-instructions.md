@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-An ACL2/FTY-verified ReAct decision and state-transition core with an executable provider/MCP chat runtime. The ACL2 theorems cover the pure core; provider response parsing, HTTP/MCP effects, and end-to-end loop composition are not formally verified.
+An ACL2/FTY-verified ReAct core and fuel-bounded chat loops with an executable provider/MCP runtime. Loop proofs model external results using the ACL2 oracle; the raw bridge and HTTP/MCP effects are trusted.
 
 ## Architecture
 
@@ -83,10 +83,11 @@ verified-agent/
 
 ## Runtime Verification Boundary
 
-- ACL2 proves properties of pure state transitions and their predicates.
-- `chat-lib.lisp` parses fenced code from provider text, runs `prepare-react-step`, and dispatches ACL2-MCP only when preparation returns no agent error.
+- ACL2 proves transition properties and loop state and permission preservation, termination in the oracle model, nonincreasing budgets, and tool-dispatch authorization.
+- `chat-lib.lisp` uses the `:chat-loop` raw bridge for external provider, tool, input, and cleanup operations. Its loop guards are not verified; external calls can block despite logical termination.
+- The interactive session uses `*default-chat-session-turn-limit*` (100,000) independently of the per-turn step limit.
 - `mcp-client.lisp` uses MCP 2.x Streamable HTTP (`2026-07-28`, stateless per-request envelope, no `Mcp-Session-Id`); VS Code separately launches acl2-mcp over stdio for the assistant, and the ACL2 agent needs `acl2-mcp --http-port 8000` only when code execution is enabled.
-- Provider parsing, HTTP/MCP behavior, full loop composition, and estimated costs are outside the ACL2 proofs. The loop deducts reported LLM `usage.total_tokens`, or estimates successful calls when usage is unavailable; deductions happen after calls, so budgets are not hard provider-side limits.
+- Provider parsing, HTTP/MCP effects, raw bridge correspondence, and estimated costs are outside the ACL2 proofs. The loop deducts reported LLM `usage.total_tokens`, or estimates successful calls when usage is unavailable; deductions happen after calls, so budgets are not hard provider-side limits.
 
 ## Design Principles
 

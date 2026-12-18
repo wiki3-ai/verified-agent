@@ -18,6 +18,7 @@
               :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador) (:http-json) (:llm-client)))
 (include-book "mcp-client"
               :ttags ((:quicklisp) (:quicklisp.dexador) (:http-json) (:mcp-client)))
+; (depends-on "chat-loop-raw.lsp")
 
 ;;;============================================================================
 ;;; Configuration Constants
@@ -25,6 +26,8 @@
 
 ;; Model preferences in order - first match wins
 (defconst *model-prefs* '("qwen" "nemotron" "llama" "gemma"))
+
+(defconst *default-chat-session-turn-limit* 100000)
 
 ;; Default system prompt for the ReAct agent
 (defconst *default-system-prompt*
@@ -180,7 +183,6 @@ Be concise. Show your reasoning.")
 
 ;; Strip leading whitespace from character list
 (defun strip-leading-ws (lst)
-  (declare (xargs :mode :program))
   (if (endp lst) nil
     (if (member (car lst) '(#\Space #\Tab #\Newline #\Return))
         (strip-leading-ws (cdr lst))
@@ -188,7 +190,6 @@ Be concise. Show your reasoning.")
 
 ;; Trim whitespace from string
 (defun my-string-trim (str)
-  (declare (xargs :mode :program))
   (let* ((chars (coerce str 'list))
          (trimmed (strip-leading-ws chars))
          (rev-trimmed (strip-leading-ws (reverse trimmed))))
@@ -197,7 +198,6 @@ Be concise. Show your reasoning.")
 ;; Extract first ```acl2 or ```lisp code block from text
 (defun extract-code-block (response)
   "Extract the first ACL2/Lisp code block from a response string."
-  (declare (xargs :mode :program))
   (let* ((acl2-start (search "```acl2" response))
          (lisp-start (search "```lisp" response))
          (start-marker (cond ((and acl2-start lisp-start)
@@ -222,13 +222,61 @@ Be concise. Show your reasoning.")
             (mv nil "")
           (mv t (my-string-trim (subseq rest 0 end-pos))))))))
 
-;; Execute ACL2 code via MCP (simple version - just calls execute)
+(defun provider-response-for-loop (provider-config messages state)
+  (declare (xargs :stobjs state :verify-guards nil)
+           (ignore provider-config messages))
+  (mv-let (erp error-value state) (read-acl2-oracle state)
+    (declare (ignore erp))
+    (mv-let (erp response-value state) (read-acl2-oracle state)
+      (declare (ignore erp))
+      (mv-let (erp usage-value state) (read-acl2-oracle state)
+        (declare (ignore erp))
+        (mv (if (stringp error-value) error-value nil)
+            (if (stringp response-value) response-value "")
+            (if (natp usage-value) usage-value nil)
+            state)))))
+
 (defun execute-acl2-code-simple (code mcp-conn state)
   "Execute ACL2 code via MCP connection."
-  (declare (xargs :mode :program :stobjs state))
-  (if (not (mcp-connection-p mcp-conn))
-      (mv "No MCP connection" "" state)
-    (mcp-acl2-execute mcp-conn code state)))
+  (declare (xargs :stobjs state :verify-guards nil)
+           (ignore code mcp-conn))
+  (mv-let (erp error-value state) (read-acl2-oracle state)
+    (declare (ignore erp))
+    (mv-let (erp result-value state) (read-acl2-oracle state)
+      (declare (ignore erp))
+      (mv (if (stringp error-value) error-value nil)
+          (if (stringp result-value) result-value "")
+          state))))
+
+(defun read-user-input-for-loop (state)
+  (declare (xargs :stobjs state :verify-guards nil))
+  (mv-let (erp input state) (read-acl2-oracle state)
+    (declare (ignore erp))
+    (mv (if (stringp input) input nil) state)))
+
+(defun close-mcp-for-loop (mcp-conn state)
+  (declare (xargs :stobjs state :verify-guards nil)
+           (ignore mcp-conn))
+  (mv-let (erp error-value state) (read-acl2-oracle state)
+    (declare (ignore erp))
+    (mv-let (erp result-value state) (read-acl2-oracle state)
+      (declare (ignore erp))
+      (mv (if (stringp error-value) error-value nil)
+          (if (stringp result-value) result-value "")
+          state))))
+
+(defthm stringp-of-provider-response-for-loop
+  (stringp (mv-nth 1 (provider-response-for-loop provider-config messages state)))
+  :rule-classes (:rewrite :type-prescription))
+
+(defthm natp-or-null-of-provider-usage-for-loop
+  (or (natp (mv-nth 2 (provider-response-for-loop provider-config messages state)))
+      (null (mv-nth 2 (provider-response-for-loop provider-config messages state))))
+  :rule-classes (:rewrite :type-prescription))
+
+(defttag :chat-loop)
+(include-raw "chat-loop-raw.lsp" :host-readtable t)
+
 
 ;;;============================================================================
 ;;; ReAct Loop Implementation
@@ -238,7 +286,7 @@ Be concise. Show your reasoning.")
 ;; or step limit rather than an already-recorded error or a completed answer.
 (defun finalize-loop-termination (agent-st max-steps)
   "Attach a resource or max-iteration error if the loop stopped for a limit."
-  (declare (xargs :mode :program))
+  (declare (xargs :verify-guards nil))
   (cond
    ((or (has-error-p agent-st)
         (agent-state->done agent-st))
@@ -254,16 +302,171 @@ Be concise. Show your reasoning.")
     (set-error (error-kind-max-iterations) agent-st))
    (t agent-st)))
 
+(defun prepare-provider-action (action response agent-st)
+  (declare (xargs :verify-guards nil))
+  (if (must-respond-p agent-st)
+      (let ((recorded (increment-step (add-assistant-msg response agent-st))))
+        (if (agent-action-case action :tool-call)
+            (set-error (error-kind-resource-exhausted) recorded)
+          (mark-done (update-satisfaction *satisfaction-threshold* recorded))))
+    (prepare-react-step action *chat-tool-acl2-evaluate* response agent-st)))
+
+(defthm agent-state-p-of-finalize-loop-termination
+  (implies (agent-state-p agent-st)
+           (agent-state-p (finalize-loop-termination agent-st max-steps)))
+  :hints (("Goal" :in-theory (enable finalize-loop-termination))))
+
+(defthm agent-state-p-of-prepare-provider-action
+  (agent-state-p (prepare-provider-action action response agent-st))
+  :hints (("Goal" :in-theory (enable prepare-provider-action))))
+
+(defthm finalize-loop-termination-must-respond
+  (implies (and (agent-state-p agent-st)
+                (or (not (should-continue-p agent-st)) (zp max-steps)))
+           (must-respond-p (finalize-loop-termination agent-st max-steps)))
+  :hints (("Goal" :in-theory (enable finalize-loop-termination
+                                     should-continue-p must-respond-p
+                                     has-error-p mark-done set-error))))
+
+(defthm prepare-provider-action-final-answer-must-respond
+  (implies (and (agent-action-p action)
+                (agent-action-case action :final-answer)
+                (stringp response)
+                (agent-state-p agent-st))
+           (must-respond-p (prepare-provider-action action response agent-st)))
+  :hints (("Goal" :in-theory (enable prepare-provider-action
+                                     must-respond-p mark-done))))
+
+(defthm must-respond-p-of-set-error
+  (implies (not (equal (error-kind-kind err) :none))
+           (must-respond-p (set-error err agent-st)))
+  :hints (("Goal" :in-theory (enable must-respond-p has-error-p set-error))))
+
+(defthm finalize-loop-termination-preserves-token-budget
+  (equal (agent-state->token-budget (finalize-loop-termination agent-st max-steps))
+         (agent-state->token-budget agent-st))
+  :hints (("Goal" :in-theory (enable finalize-loop-termination mark-done set-error))))
+
+(defthm prepare-provider-action-does-not-increase-token-budget
+  (<= (agent-state->token-budget (prepare-provider-action action response agent-st))
+      (agent-state->token-budget agent-st))
+  :hints (("Goal" :in-theory (enable prepare-provider-action prepare-react-step
+                                     react-step increment-step add-assistant-msg
+                                     deduct-tool-cost set-error mark-done
+                                     update-satisfaction)))
+  :rule-classes (:rewrite :linear))
+
+(defthm complete-react-step-preserves-token-budget
+  (equal (agent-state->token-budget (complete-react-step action result agent-st))
+         (agent-state->token-budget agent-st))
+  :hints (("Goal" :in-theory (enable complete-react-step add-tool-result))))
+
+(defthm deduct-llm-token-cost-does-not-increase-budget
+  (<= (agent-state->token-budget (deduct-llm-token-cost cost agent-st))
+      (agent-state->token-budget agent-st))
+  :hints (("Goal" :in-theory (enable deduct-llm-token-cost)))
+  :rule-classes (:rewrite :linear))
+
+(defthm finalize-loop-termination-preserves-time-budget
+  (equal (agent-state->time-budget (finalize-loop-termination agent-st max-steps))
+         (agent-state->time-budget agent-st))
+  :hints (("Goal" :in-theory (enable finalize-loop-termination mark-done set-error))))
+
+(defthm prepare-provider-action-does-not-increase-time-budget
+  (<= (agent-state->time-budget (prepare-provider-action action response agent-st))
+      (agent-state->time-budget agent-st))
+  :hints (("Goal" :in-theory (enable prepare-provider-action prepare-react-step
+                                     react-step increment-step add-assistant-msg
+                                     deduct-tool-cost set-error mark-done
+                                     update-satisfaction)))
+  :rule-classes (:rewrite :linear))
+
+(defthm complete-react-step-preserves-time-budget
+  (equal (agent-state->time-budget (complete-react-step action result agent-st))
+         (agent-state->time-budget agent-st))
+  :hints (("Goal" :in-theory (enable complete-react-step add-tool-result))))
+
+(defthm deduct-llm-token-cost-preserves-time-budget
+  (equal (agent-state->time-budget (deduct-llm-token-cost cost agent-st))
+         (agent-state->time-budget agent-st))
+  :hints (("Goal" :in-theory (enable deduct-llm-token-cost))))
+
+(defthm finalize-loop-termination-preserves-permissions
+  (and (equal (agent-state->file-access (finalize-loop-termination agent-st max-steps))
+    (agent-state->file-access agent-st))
+  (equal (agent-state->execute-allowed (finalize-loop-termination agent-st max-steps))
+    (agent-state->execute-allowed agent-st)))
+  :hints (("Goal" :in-theory (enable finalize-loop-termination mark-done set-error))))
+
+(defthm prepare-provider-action-preserves-permissions
+  (and (equal (agent-state->file-access (prepare-provider-action action response agent-st))
+    (agent-state->file-access agent-st))
+  (equal (agent-state->execute-allowed (prepare-provider-action action response agent-st))
+    (agent-state->execute-allowed agent-st)))
+  :hints (("Goal" :in-theory (enable prepare-provider-action prepare-react-step
+            react-step increment-step add-assistant-msg
+            deduct-tool-cost set-error mark-done
+            update-satisfaction))))
+
+(defthm complete-react-step-preserves-permissions
+  (and (equal (agent-state->file-access (complete-react-step action result agent-st))
+    (agent-state->file-access agent-st))
+  (equal (agent-state->execute-allowed (complete-react-step action result agent-st))
+    (agent-state->execute-allowed agent-st)))
+  :hints (("Goal" :in-theory (enable complete-react-step add-tool-result))))
+
+(defthm deduct-llm-token-cost-preserves-permissions
+  (and (equal (agent-state->file-access (deduct-llm-token-cost cost agent-st))
+    (agent-state->file-access agent-st))
+  (equal (agent-state->execute-allowed (deduct-llm-token-cost cost agent-st))
+    (agent-state->execute-allowed agent-st)))
+  :hints (("Goal" :in-theory (enable deduct-llm-token-cost))))
+
+(defthm prepare-provider-action-authorizes-tool-call
+  (implies (and (agent-action-p action)
+                (agent-action-case action :tool-call)
+                (stringp response)
+                (agent-state-p agent-st)
+                (not (has-error-p (prepare-provider-action action response agent-st))))
+           (and (not (must-respond-p agent-st))
+                (can-invoke-tool-p
+                 *chat-tool-acl2-evaluate*
+                 (increment-step (add-assistant-msg response agent-st)))))
+  :hints (("Goal"
+           :use ((:instance prepare-react-step-authorizes-tool-call
+                            (tool *chat-tool-acl2-evaluate*)
+                            (assistant-msg response)
+                            (st agent-st)))
+           :in-theory (e/d (prepare-provider-action has-error-p set-error)
+                           (prepare-react-step-authorizes-tool-call
+                            can-invoke-tool-p-iff)))))
+
+(defun provider-tool-dispatch-p (action prepared)
+  (declare (xargs :verify-guards nil))
+  (and (agent-action-case action :tool-call)
+       (not (has-error-p prepared))))
+
+(defthm provider-tool-dispatch-requires-authorization
+  (implies (and (agent-action-p action)
+                (stringp response)
+                (agent-state-p agent-st)
+                (provider-tool-dispatch-p
+                 action (prepare-provider-action action response agent-st)))
+           (can-invoke-tool-p
+            *chat-tool-acl2-evaluate*
+            (increment-step (add-assistant-msg response agent-st))))
+  :hints (("Goal" :in-theory (enable provider-tool-dispatch-p))))
+
 (defun react-loop-with-provider (agent-st provider-config mcp-conn max-steps state)
   "Run one verified ReAct turn using a provider and optional ACL2-MCP connection."
-  (declare (xargs :mode :program :stobjs state))
+  (declare (xargs :stobjs state :measure (nfix max-steps) :verify-guards nil))
   (if (not (should-continue-p agent-st))
       (mv (finalize-loop-termination agent-st max-steps) state)
     (if (zp max-steps)
         (prog2$ (cw "~%[Max steps reached]~%")
                 (mv (set-error (error-kind-max-iterations) agent-st) state))
       (mv-let (err response usage state)
-      (llm-chat-completion-with-provider-and-usage provider-config (get-messages agent-st) state)
+      (provider-response-for-loop provider-config (get-messages agent-st) state)
       (let ((agent-st (deduct-llm-token-cost
                        (if (natp usage)
                            usage
@@ -279,21 +482,13 @@ Be concise. Show your reasoning.")
           (let* ((action (if found?
                              (agent-action-tool-call 'acl2-evaluate code)
                            (agent-action-final-answer response)))
-                 (prepared (if (must-respond-p agent-st)
-                               (let ((recorded (increment-step
-                                                (add-assistant-msg response agent-st))))
-                                 (if found?
-                                     (set-error (error-kind-resource-exhausted) recorded)
-                                   (mark-done (update-satisfaction
-                                               *satisfaction-threshold* recorded))))
-                             (prepare-react-step
-                              action *chat-tool-acl2-evaluate* response agent-st))))
+                 (prepared (prepare-provider-action action response agent-st)))
             (prog2$ (cw "~%Assistant: ~s0~%" response)
               (cond
                ((has-error-p prepared)
                 (prog2$ (cw "~%Tool call blocked by verified permission or budget checks.~%")
                         (mv prepared state)))
-               ((not found?)
+               ((not (provider-tool-dispatch-p action prepared))
                 (mv prepared state))
                (t
                 (prog2$ (cw "~%[Executing: ~s0]~%" code)
@@ -311,8 +506,82 @@ Be concise. Show your reasoning.")
                         (react-loop-with-provider
                          new-agent provider-config mcp-conn (1- max-steps) state))))))))))))))))
 
+(defthm agent-state-p-of-react-loop-with-provider
+  (implies (agent-state-p agent-st)
+           (agent-state-p
+            (mv-nth 0 (react-loop-with-provider
+                       agent-st provider-config mcp-conn max-steps state))))
+  :hints (("Goal" :induct (react-loop-with-provider
+                            agent-st provider-config mcp-conn max-steps state)
+           :in-theory (disable extract-code-block provider-response-for-loop
+                               execute-acl2-code-simple
+                               finalize-loop-termination prepare-provider-action))))
+
+(defthm react-loop-with-provider-must-respond
+  (implies (agent-state-p agent-st)
+           (must-respond-p
+            (mv-nth 0 (react-loop-with-provider
+                       agent-st provider-config mcp-conn max-steps state))))
+  :hints (("Goal" :induct (react-loop-with-provider
+                            agent-st provider-config mcp-conn max-steps state)
+           :in-theory (disable extract-code-block provider-response-for-loop
+                               execute-acl2-code-simple
+                               finalize-loop-termination prepare-provider-action))))
+
+(defthm react-loop-with-provider-does-not-increase-token-budget
+  (<= (agent-state->token-budget
+       (mv-nth 0 (react-loop-with-provider
+                  agent-st provider-config mcp-conn max-steps state)))
+      (agent-state->token-budget agent-st))
+  :hints (("Goal" :induct (react-loop-with-provider
+                            agent-st provider-config mcp-conn max-steps state)
+         :in-theory (e/d (set-error)
+                 (extract-code-block provider-response-for-loop
+                               execute-acl2-code-simple
+                               finalize-loop-termination prepare-provider-action
+                               complete-react-step deduct-llm-token-cost
+                               complete-react-step-tool-call-adds-result
+                               complete-react-step-preserves-state-unless-tool-call))))
+  :rule-classes (:rewrite :linear))
+
+(defthm react-loop-with-provider-does-not-increase-time-budget
+  (<= (agent-state->time-budget
+       (mv-nth 0 (react-loop-with-provider
+                  agent-st provider-config mcp-conn max-steps state)))
+      (agent-state->time-budget agent-st))
+  :hints (("Goal" :induct (react-loop-with-provider
+                            agent-st provider-config mcp-conn max-steps state)
+           :in-theory (e/d (set-error)
+                           (extract-code-block provider-response-for-loop
+                            execute-acl2-code-simple
+                            finalize-loop-termination prepare-provider-action
+                            complete-react-step deduct-llm-token-cost
+                            complete-react-step-tool-call-adds-result
+                            complete-react-step-preserves-state-unless-tool-call))))
+  :rule-classes (:rewrite :linear))
+
+(defthm react-loop-with-provider-preserves-permissions
+  (and (equal (agent-state->file-access
+               (mv-nth 0 (react-loop-with-provider
+                          agent-st provider-config mcp-conn max-steps state)))
+              (agent-state->file-access agent-st))
+       (equal (agent-state->execute-allowed
+               (mv-nth 0 (react-loop-with-provider
+                          agent-st provider-config mcp-conn max-steps state)))
+              (agent-state->execute-allowed agent-st)))
+  :hints (("Goal" :induct (react-loop-with-provider
+                            agent-st provider-config mcp-conn max-steps state)
+           :in-theory (e/d (set-error)
+                           (extract-code-block provider-response-for-loop
+                            execute-acl2-code-simple
+                            finalize-loop-termination prepare-provider-action
+                            complete-react-step deduct-llm-token-cost
+                            complete-react-step-tool-call-adds-result
+                            complete-react-step-preserves-state-unless-tool-call)))))
+
 (defun reset-agent-turn (agent-st)
   "Reset per-turn control state while preserving conversation and budgets."
+  (declare (xargs :verify-guards nil))
   (change-agent-state agent-st
                       :step-counter 0
                       :done nil
@@ -336,11 +605,39 @@ Be concise. Show your reasoning.")
 ;; Provider-aware chat turn
 (defun chat-turn-with-provider (user-msg agent-st provider-config mcp-conn state)
   "Execute one chat turn with provider config: add user message, run ReAct loop"
-  (declare (xargs :mode :program :stobjs state))
+  (declare (xargs :stobjs state :verify-guards nil))
   (let* ((turn-state (reset-agent-turn agent-st))
          (st-with-user (add-user-msg user-msg turn-state)))
     (react-loop-with-provider st-with-user provider-config mcp-conn
                               (agent-state->max-steps st-with-user) state)))
+
+(defthm agent-state-p-of-chat-turn-with-provider
+  (agent-state-p
+   (mv-nth 0 (chat-turn-with-provider user-msg agent-st provider-config mcp-conn state)))
+  :hints (("Goal" :in-theory (enable chat-turn-with-provider reset-agent-turn))))
+
+(defthm chat-turn-with-provider-does-not-increase-token-budget
+  (<= (agent-state->token-budget
+       (mv-nth 0 (chat-turn-with-provider user-msg agent-st provider-config mcp-conn state)))
+      (agent-state->token-budget agent-st))
+  :hints (("Goal" :in-theory (enable chat-turn-with-provider reset-agent-turn add-user-msg)))
+  :rule-classes (:rewrite :linear))
+
+(defthm chat-turn-with-provider-does-not-increase-time-budget
+  (<= (agent-state->time-budget
+       (mv-nth 0 (chat-turn-with-provider user-msg agent-st provider-config mcp-conn state)))
+      (agent-state->time-budget agent-st))
+  :hints (("Goal" :in-theory (enable chat-turn-with-provider reset-agent-turn add-user-msg)))
+  :rule-classes (:rewrite :linear))
+
+(defthm chat-turn-with-provider-preserves-permissions
+  (and (equal (agent-state->file-access
+               (mv-nth 0 (chat-turn-with-provider user-msg agent-st provider-config mcp-conn state)))
+              (agent-state->file-access agent-st))
+       (equal (agent-state->execute-allowed
+               (mv-nth 0 (chat-turn-with-provider user-msg agent-st provider-config mcp-conn state)))
+              (agent-state->execute-allowed agent-st)))
+  :hints (("Goal" :in-theory (enable chat-turn-with-provider reset-agent-turn add-user-msg))))
 
 ;;;============================================================================
 ;;;============================================================================
@@ -376,42 +673,88 @@ Be concise. Show your reasoning.")
       (mcp-disconnect mcp-conn state)
     (mv nil "No ACL2 session to end" state)))
 
+(defun interactive-chat-loop-with-provider-fueled
+  (agent-st provider-config mcp-conn turns-left state)
+  "Run at most TURNS-LEFT interactive chat turns."
+  (declare (xargs :stobjs state :measure (nfix turns-left) :verify-guards nil))
+  (if (zp turns-left)
+      (mv-let (disc-err disc-result state)
+        (close-mcp-for-loop mcp-conn state)
+        (declare (ignore disc-err disc-result))
+        (prog2$ (cw "~%Session turn limit reached.~%")
+                (mv agent-st state)))
+    (prog2$ (cw "~%You: ")
+      (mv-let (input state)
+        (read-user-input-for-loop state)
+        (if (or (null input)
+                (equal input "/exit")
+                (equal input "/quit"))
+            (mv-let (disc-err disc-result state)
+              (close-mcp-for-loop mcp-conn state)
+              (declare (ignore disc-err disc-result))
+              (prog2$ (cw "~%Goodbye!~%")
+                      (mv agent-st state)))
+          (mv-let (new-agent state)
+            (chat-turn-with-provider input agent-st provider-config mcp-conn state)
+            (interactive-chat-loop-with-provider-fueled
+             new-agent provider-config mcp-conn (1- turns-left) state)))))))
+
+(defthm agent-state-p-of-interactive-chat-loop-with-provider-fueled
+  (implies (agent-state-p agent-st)
+           (agent-state-p
+            (mv-nth 0 (interactive-chat-loop-with-provider-fueled
+                       agent-st provider-config mcp-conn turns-left state))))
+  :hints (("Goal" :induct (interactive-chat-loop-with-provider-fueled
+                            agent-st provider-config mcp-conn turns-left state)
+           :in-theory (disable read-user-input-for-loop close-mcp-for-loop
+                               chat-turn-with-provider))))
+
+(defthm interactive-chat-loop-does-not-increase-token-budget
+  (<= (agent-state->token-budget
+       (mv-nth 0 (interactive-chat-loop-with-provider-fueled
+                  agent-st provider-config mcp-conn turns-left state)))
+      (agent-state->token-budget agent-st))
+  :hints (("Goal" :induct (interactive-chat-loop-with-provider-fueled
+                            agent-st provider-config mcp-conn turns-left state)
+           :in-theory (disable read-user-input-for-loop close-mcp-for-loop
+                               chat-turn-with-provider))))
+
+(defthm interactive-chat-loop-does-not-increase-time-budget
+  (<= (agent-state->time-budget
+       (mv-nth 0 (interactive-chat-loop-with-provider-fueled
+                  agent-st provider-config mcp-conn turns-left state)))
+      (agent-state->time-budget agent-st))
+  :hints (("Goal" :induct (interactive-chat-loop-with-provider-fueled
+                            agent-st provider-config mcp-conn turns-left state)
+           :in-theory (disable read-user-input-for-loop close-mcp-for-loop
+                               chat-turn-with-provider))))
+
+(defthm interactive-chat-loop-preserves-permissions
+  (and (equal (agent-state->file-access
+               (mv-nth 0 (interactive-chat-loop-with-provider-fueled
+                          agent-st provider-config mcp-conn turns-left state)))
+              (agent-state->file-access agent-st))
+       (equal (agent-state->execute-allowed
+               (mv-nth 0 (interactive-chat-loop-with-provider-fueled
+                          agent-st provider-config mcp-conn turns-left state)))
+              (agent-state->execute-allowed agent-st)))
+  :hints (("Goal" :induct (interactive-chat-loop-with-provider-fueled
+                            agent-st provider-config mcp-conn turns-left state)
+           :in-theory (disable read-user-input-for-loop close-mcp-for-loop
+                               chat-turn-with-provider))))
+
 (defun interactive-chat-loop-aux (agent-st model-id mcp-conn state)
   "Helper for interactive chat loop with code execution."
   (declare (xargs :mode :program :stobjs state))
-  (prog2$ (cw "~%You: ")
-    (mv-let (input state)
-      (read-line-from-user state)
-      (if (or (null input)
-              (equal input "/exit")
-              (equal input "/quit"))
-          (mv-let (disc-err disc-result state)
-            (close-mcp-connection-if-present mcp-conn state)
-            (declare (ignore disc-err disc-result))
-            (prog2$ (cw "~%Goodbye!~%")
-                    (mv agent-st state)))
-        (mv-let (new-agent state)
-          (chat-turn input agent-st model-id mcp-conn state)
-          (interactive-chat-loop-aux new-agent model-id mcp-conn state))))))
+  (interactive-chat-loop-with-provider-fueled
+   agent-st (make-local-provider-config model-id) mcp-conn
+   *default-chat-session-turn-limit* state))
 
-;; Provider-aware interactive chat loop helper
 (defun interactive-chat-loop-with-provider-aux (agent-st provider-config mcp-conn state)
   "Helper for interactive chat loop with provider config and code execution."
   (declare (xargs :mode :program :stobjs state))
-  (prog2$ (cw "~%You: ")
-    (mv-let (input state)
-      (read-line-from-user state)
-      (if (or (null input)
-              (equal input "/exit")
-              (equal input "/quit"))
-          (mv-let (disc-err disc-result state)
-            (close-mcp-connection-if-present mcp-conn state)
-            (declare (ignore disc-err disc-result))
-            (prog2$ (cw "~%Goodbye!~%")
-                    (mv agent-st state)))
-        (mv-let (new-agent state)
-          (chat-turn-with-provider input agent-st provider-config mcp-conn state)
-          (interactive-chat-loop-with-provider-aux new-agent provider-config mcp-conn state))))))
+  (interactive-chat-loop-with-provider-fueled
+   agent-st provider-config mcp-conn *default-chat-session-turn-limit* state))
 
 (defun interactive-chat-loop (agent-st model-id state)
   "Run an interactive ReAct chat loop with code execution. Type /exit to quit."

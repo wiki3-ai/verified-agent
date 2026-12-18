@@ -8,14 +8,15 @@
 > **Current status (December 16, 2026):** This document contains historical
 > design notes from earlier phases. The supported runtime is `chat-lib.lisp`
 > with `chat-unsloth.lisp` as the Unsloth entry point; `agent-runner.lisp` is a
-> one-shot wrapper over that runtime. ACL2 proves the pure transition core,
-> not the provider parsing, HTTP/MCP effects, or the end-to-end loop. Treat
+> one-shot wrapper over that runtime. ACL2 proves transition and fuel-bounded
+> loop properties against oracle-modeled external responses, not provider
+> parsing or HTTP/MCP effects. Treat
 > phase plans and examples below as historical unless they match the current
 > source files.
 
 ## Overview
 
-An ACL2/FTY-verified ReAct decision and state-transition core with an executable LLM/MCP runtime. The core proves properties of its pure transitions; external responses have no formal response-shape or size guarantee.
+An ACL2/FTY-verified ReAct decision core and fuel-bounded chat loops with an executable LLM/MCP runtime. Loop proofs quantify over arbitrary typed oracle-modeled external responses; the external services and raw adapters are trusted.
 
 ### Design Philosophy
 
@@ -89,7 +90,7 @@ An ACL2/FTY-verified ReAct decision and state-transition core with an executable
 5. The runtime calls ACL2-MCP over HTTP only when preparation returns no agent error. This HTTP client is separate from VS Code's stdio MCP connection.
 6. `complete-react-step` records the MCP result, then the loop continues until the final-answer action or the agent's stop conditions. Exhausted budgets/steps are recorded with `:resource-exhausted` / `:max-iterations`.
 
-Theorems prove properties of the transition functions, including that a successful tool-call preflight implies `can-invoke-tool-p`. The `chat-lib` loop, code-fence parser, ACL2-MCP transport, and provider responses remain executable integration code; they are not proved as one end-to-end ACL2 function. Tool costs are fixed estimates. The loop deducts provider-reported `usage.total_tokens`, or estimates successful calls without valid usage from input and output character counts. Deductions happen after the request, so one call can exceed the remaining budget; failed calls without usage cannot be charged precisely.
+The actual per-turn loop and fueled interactive loop are in ACL2 logic. Their measures prove termination in the oracle model; theorems establish state and permission preservation, a per-turn must-respond result, nonincreasing token and time budgets, and authorization for the loop's tool-dispatch predicate. The interactive loop defaults to 100,000 turns. Guards on these loops are not verified. The `:chat-loop` raw bridge, provider parsing, and HTTP/MCP effects remain trusted; external calls may block despite logical termination. Tool costs are fixed estimates. The loop deducts provider-reported `usage.total_tokens`, or estimates successful calls without valid usage from input and output character counts. Deductions happen after the request, so one call can exceed the remaining budget; failed calls without usage cannot be charged precisely.
 
 ### File Overview
 
@@ -100,7 +101,7 @@ Theorems prove properties of the transition functions, including that a successf
 | `llm-types.lisp` | FTY types for chat messages (role, message, list) | ✅ Certified |
 | `llm-client.lisp` | HTTP client for OpenAI-compatible chat completions | ACL2 book certified |
 | `mcp-client.lisp` | HTTP MCP client for ACL2 code execution | ACL2 book certified |
-| `chat-lib.lisp` | Provider loop with verified preflight before MCP execution | ACL2 book certified; loop itself is not formally verified |
+| `chat-lib.lisp` | Fuel-bounded provider and interactive loops with oracle-modeled effects | ACL2 loop properties certified; raw bridge and external effects trusted |
 | `chat.lisp` | Interactive LM Studio-style interface (`chat-setup`, `chat`) | ACL2 book certified |
 | `chat-unsloth.lisp` | Unsloth Desktop entry point and model listing | ACL2 book certified |
 | `chat-openai.lisp` | OpenAI cloud entry point (reads `OPENAI_API_KEY` at runtime) | ACL2 book certified |

@@ -24,21 +24,21 @@
 ;; Chat functionality
 (include-book "chat-lib"
               :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
-                      (:http-json) (:llm-client) (:mcp-client)))
+                      (:http-json) (:llm-client) (:mcp-client) (:chat-loop)))
 (include-book "chat"
               :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
-                      (:http-json) (:llm-client) (:mcp-client)))
+                      (:http-json) (:llm-client) (:mcp-client) (:chat-loop)))
 (include-book "chat-openai"
               :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
-                      (:http-json) (:llm-client) (:mcp-client)))
+                      (:http-json) (:llm-client) (:mcp-client) (:chat-loop)))
 (include-book "chat-unsloth"
               :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
-                      (:http-json) (:llm-client) (:mcp-client)))
+                      (:http-json) (:llm-client) (:mcp-client) (:chat-loop)))
 
 ;; Top-level applications
 (include-book "agent-runner"
               :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
-                      (:http-json) (:llm-client) (:mcp-client)))
+                      (:http-json) (:llm-client) (:mcp-client) (:chat-loop)))
 (include-book "chat-demo"
               :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
-                      (:http-json) (:llm-client) (:mcp-client)))
+                      (:http-json) (:llm-client) (:mcp-client) (:chat-loop)))

@@ -4,7 +4,7 @@
 
 (include-book "chat-lib"
               :ttags ((:quicklisp) (:quicklisp.osicat) (:quicklisp.dexador)
-                      (:http-json) (:llm-client) (:mcp-client)))
+          (:http-json) (:llm-client) (:mcp-client) (:chat-loop)))
 
 (fty::defprod runtime-state
   ((agent agent-state-p)

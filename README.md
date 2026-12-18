@@ -1,6 +1,6 @@
 # ACL2 Verified Agent
 
-A ReAct agent with an ACL2/FTY-verified decision and state-transition core. Its live chat runtime connects to LLM providers and can dispatch ACL2 code through the HTTP MCP client.
+A ReAct agent with ACL2/FTY-verified decision logic and fuel-bounded chat loops. Its live chat runtime connects to LLM providers and can dispatch ACL2 code through the HTTP MCP client.
 
 ## What is This?
 
@@ -22,11 +22,14 @@ This project demonstrates how to build AI agents with **formally verified decisi
 - ✅ **Cloud provider support** with OpenAI, custom endpoints (Anthropic, Azure planned)
 - ✅ **Parinfer integration** to auto-fix unbalanced parens in LLM-generated code
 
-**Verification boundary:** ACL2 proves the pure state transitions and their
-properties; the chat loop is executable ACL2 program code, not a fully proved
-end-to-end ReAct implementation. It parses fenced code from provider text and
-calls `prepare-react-step` before dispatching an MCP tool. ACL2-MCP/HTTP,
-provider responses, and the tool-cost estimates are outside the formal proof.
+**Verification boundary:** ACL2 proves properties of the actual per-turn and
+interactive control loops for arbitrary typed provider, tool, and user-input
+results modeled by the ACL2 oracle. The loops are admitted in logic with fuel;
+their guards are not verified. The `:chat-loop` trusted raw bridge calls the
+real integrations in place of the oracle model. The bridge, HTTP/MCP effects,
+provider parsing, and cost estimates are not proved. Fuel bounds logical
+iterations, not the wall-clock time of a blocked external call. The interactive
+session defaults to 100,000 turns (`*default-chat-session-turn-limit*`).
 The loop deducts provider-reported `usage.total_tokens` for each LLM call;
 when successful responses omit valid usage, it estimates input and output
 tokens from character counts. Usage is charged after the call, so a single
@@ -36,6 +39,21 @@ accounted for precisely.
 ## Proven Properties
 
 All theorems are in [verified-agent.lisp](src/verified-agent.lisp) unless noted otherwise.
+
+The following loop theorems are in [chat-lib.lisp](src/chat-lib.lisp):
+
+| Theorem | What It Proves |
+|---------|----------------|
+| `provider-tool-dispatch-requires-authorization` | The loop's dispatch predicate implies permission and budget authorization |
+| `react-loop-with-provider-must-respond` | Every fuel-bounded turn returns a state requiring a response |
+| `agent-state-p-of-react-loop-with-provider` | A turn preserves the agent-state type |
+| `react-loop-with-provider-does-not-increase-token-budget` | A turn never increases token budget |
+| `react-loop-with-provider-does-not-increase-time-budget` | A turn never increases time budget |
+| `react-loop-with-provider-preserves-permissions` | A turn preserves file and execution permissions |
+| `agent-state-p-of-interactive-chat-loop-with-provider-fueled` | A fueled session preserves the agent-state type |
+| `interactive-chat-loop-does-not-increase-token-budget` | A session never increases token budget |
+| `interactive-chat-loop-does-not-increase-time-budget` | A session never increases time budget |
+| `interactive-chat-loop-preserves-permissions` | A session preserves file and execution permissions |
 
 ### Safety & Termination
 
