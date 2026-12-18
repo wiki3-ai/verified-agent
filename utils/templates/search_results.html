@@ -70,6 +70,9 @@
           <span class="nb-path">{{ r.notebook }}</span>
           · cell {{ r.cell_index }}
           <span class="badge bg-{{ 'primary' if r.cell_type == 'code' else 'success' }} kind-badge ms-1">{{ r.cell_type }}</span>
+          {% if r.type == 'comment' and r.cell_type == 'code' %}
+          <span class="badge bg-secondary kind-badge ms-1">Lisp comment</span>
+          {% endif %}
         </span>
         {% if r.distance is not none %}
         <span class="distance">d={{ "%.3f"|format(r.distance) }}</span>

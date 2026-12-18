@@ -187,32 +187,358 @@ def search_symbols(query: str, mode: str = "semantic",
     return _envelope(results, total=None, offset=offset, limit=limit)
 
 
+# ---------------------------------------------------------------------------
+# Lisp comment extraction (shared by browser and MCP comment search)
+# ---------------------------------------------------------------------------
+
+def extract_lisp_comments(code: str) -> str:
+    """Return the text of Lisp comments embedded in *code*.
+
+    Handles ``;`` line comments, block ``#| ... |#`` comments (which may
+    nest), and ignores comment markers inside strings, ``|...|`` escaped
+    symbols, and ``#\\`` character literals.  Comment delimiters are
+    stripped; each comment becomes a line in the result.
+    """
+    if not code:
+        return ""
+
+    comments: list[str] = []
+    i = 0
+    n = len(code)
+
+    while i < n:
+        ch = code[i]
+
+        # String literal: skip until the closing quote.
+        if ch == '"':
+            i += 1
+            while i < n:
+                if code[i] == "\\":
+                    i += 2
+                elif code[i] == '"':
+                    i += 1
+                    break
+                else:
+                    i += 1
+            continue
+
+        # Escaped symbol |...|: comment markers inside are not comments.
+        if ch == "|":
+            i += 1
+            while i < n:
+                if code[i] == "\\":
+                    i += 2
+                elif code[i] == "|":
+                    i += 1
+                    break
+                else:
+                    i += 1
+            continue
+
+        if ch == "#" and i + 1 < n:
+            nxt = code[i + 1]
+            # Character literal, e.g. #\; or #\(
+            if nxt == "\\":
+                i += 2
+                if i < n:
+                    i += 1
+                continue
+            # Nested block comment #| ... |#
+            if nxt == "|":
+                depth = 1
+                i += 2
+                buf: list[str] = []
+                while i < n and depth:
+                    if code.startswith("#|", i):
+                        depth += 1
+                        i += 2
+                    elif code.startswith("|#", i):
+                        depth -= 1
+                        i += 2
+                        if depth:
+                            buf.append("|#")
+                    else:
+                        buf.append(code[i])
+                        i += 1
+                text = "".join(buf).strip()
+                if text:
+                    comments.append(text)
+                continue
+
+        if ch == ";":
+            end = code.find("\n", i)
+            if end == -1:
+                end = n
+            text = code[i:end].lstrip(";").strip()
+            if text:
+                comments.append(text)
+            i = end
+            continue
+
+        i += 1
+
+    return "\n".join(comments)
+
+
+def _query_tokens(query: str) -> list[str]:
+    return [tok for tok in query.lower().split() if tok]
+
+
+def _normalize_ws(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def _matches_query_tokens(text: str, query: str) -> bool:
+    """Mirror Weaviate's ``like("*q*")``: every query token is a substring."""
+    tokens = _query_tokens(query)
+    if not tokens or not text:
+        return False
+    low = text.lower()
+    return all(tok in low for tok in tokens)
+
+
+def _matches_query_phrase(text: str, query: str) -> bool:
+    phrase = _normalize_ws(query)
+    return bool(phrase) and phrase in _normalize_ws(text)
+
+
+def _match_preview(text: str, query: str, width: int = 300) -> str:
+    """Return a preview of *text* centered on the first query occurrence."""
+    if len(text) <= width:
+        return text
+    low = text.lower()
+    pos = low.find(query.strip().lower())
+    if pos < 0:
+        positions = [low.find(tok) for tok in _query_tokens(query)]
+        positions = [p for p in positions if p >= 0]
+        pos = min(positions) if positions else -1
+    start = max(0, pos - width // 3) if pos >= 0 else 0
+    snippet = text[start:start + width]
+    return "…" + snippet if start > 0 else snippet
+
+
+def _search_code_comment_cells(client: weaviate.WeaviateClient,
+                               query: str,
+                               *,
+                               candidates: int) -> list[dict[str, Any]]:
+    """Lexically search Lisp comments inside code cells.
+
+    Weaviate's ``like`` filter prefilters cells whose ``code_text`` contains
+    all query tokens (comments are part of ``code_text``); we then extract
+    the comments and keep only cells whose comments actually match.
+    """
+    cell = client.collections.get("ACL2Cell")
+    try:
+        resp = cell.query.fetch_objects(
+            filters=Filter.by_property("code_text").like(f"*{query}*"),
+            limit=candidates,
+        )
+    except Exception:
+        return []
+
+    results: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+    for obj in resp.objects:
+        p = obj.properties
+        key = (p.get("notebook_source", ""), p.get("cell_index", 0))
+        if key in seen:
+            continue
+        comments = extract_lisp_comments(p.get("code_text") or "")
+        if not comments or not _matches_query_tokens(comments, query):
+            continue
+        seen.add(key)
+        results.append({
+            "notebook_source": p.get("notebook_source", ""),
+            "cell_index": p.get("cell_index", 0),
+            "cell_type": p.get("cell_type", ""),
+            "preview": _match_preview(comments, query),
+            "distance": None,
+            "match": "phrase" if _matches_query_phrase(comments, query) else "tokens",
+        })
+    return results
+
+
+def _semantic_comment_cells(client: weaviate.WeaviateClient,
+                            query: str,
+                            *,
+                            markdown_limit: int,
+                            code_limit: int) -> list[dict[str, Any]]:
+    """Semantic comment search over markdown cells and commented code cells."""
+    cell = client.collections.get("ACL2Cell")
+    results: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+
+    # Markdown cells: comment_vector embeds their comment_text.
+    try:
+        resp = cell.query.near_text(
+            query=query,
+            limit=markdown_limit,
+            target_vector="comment_vector",
+            filters=Filter.by_property("cell_type").equal("markdown"),
+            return_metadata=MetadataQuery(distance=True),
+        )
+        for obj in resp.objects:
+            p = obj.properties
+            text = p.get("comment_text") or ""
+            key = (p.get("notebook_source", ""), p.get("cell_index", 0))
+            if not text or key in seen:
+                continue
+            seen.add(key)
+            dist = getattr(obj.metadata, "distance", None) if obj.metadata else None
+            results.append({
+                "notebook_source": p.get("notebook_source", ""),
+                "cell_index": p.get("cell_index", 0),
+                "cell_type": p.get("cell_type", ""),
+                "preview": _match_preview(text, query),
+                "distance": dist,
+                "match": "semantic",
+            })
+    except Exception:
+        pass
+
+    # Code cells: comment_text is empty, so comment_vector is not built from
+    # Lisp comments.  Search code_vector (which embeds code_text including
+    # its comments) and keep cells that actually contain Lisp comments.
+    try:
+        resp = cell.query.near_text(
+            query=query,
+            limit=code_limit,
+            target_vector="code_vector",
+            filters=Filter.by_property("cell_type").equal("code"),
+            return_metadata=MetadataQuery(distance=True),
+        )
+        for obj in resp.objects:
+            p = obj.properties
+            comments = extract_lisp_comments(p.get("code_text") or "")
+            key = (p.get("notebook_source", ""), p.get("cell_index", 0))
+            if not comments or key in seen:
+                continue
+            seen.add(key)
+            dist = getattr(obj.metadata, "distance", None) if obj.metadata else None
+            results.append({
+                "notebook_source": p.get("notebook_source", ""),
+                "cell_index": p.get("cell_index", 0),
+                "cell_type": p.get("cell_type", ""),
+                "preview": _match_preview(comments, query),
+                "distance": dist,
+                "match": "semantic",
+            })
+    except Exception:
+        pass
+
+    return results
+
+
+def search_comment_cells(query: str, *,
+                         mode: str = "semantic",
+                         offset: int = 0,
+                         limit: int = 20,
+                         client: weaviate.WeaviateClient | None = None,
+                         ) -> list[dict[str, Any]]:
+    """Search comments: markdown cells and Lisp comments in code cells.
+
+    Keyword mode matches markdown ``comment_text`` plus Lisp comments
+    extracted from code ``code_text``.  Semantic mode combines
+    ``comment_vector`` hits (markdown) with ``code_vector`` hits filtered to
+    cells that contain Lisp comments, plus lexical comment matches.  Exact
+    phrase matches in comments rank first.
+    """
+    if client is None:
+        client = get_client()
+    cell = client.collections.get("ACL2Cell")
+    wide = offset + limit
+    candidates = min(max(wide * 10, 200), 1000)
+
+    entries: dict[tuple[str, int], dict[str, Any]] = {}
+
+    def _rank(match: str) -> int:
+        return 0 if match == "phrase" else (1 if match == "semantic" else 2)
+
+    def _add(item: dict[str, Any]) -> None:
+        key = (item["notebook_source"], item["cell_index"])
+        prev = entries.get(key)
+        if prev is None:
+            entries[key] = item
+            return
+        if _rank(item["match"]) < _rank(prev["match"]):
+            if item.get("distance") is None:
+                item["distance"] = prev.get("distance")
+            entries[key] = item
+        elif prev.get("distance") is None and item.get("distance") is not None:
+            prev["distance"] = item["distance"]
+
+    if mode == "keyword":
+        try:
+            resp = cell.query.fetch_objects(
+                filters=Filter.by_property("comment_text").like(f"*{query}*"),
+                limit=min(max(wide, 1), 1000),
+            )
+            for obj in resp.objects:
+                p = obj.properties
+                text = p.get("comment_text") or ""
+                if not text or p.get("cell_type") != "markdown":
+                    continue
+                _add({
+                    "notebook_source": p.get("notebook_source", ""),
+                    "cell_index": p.get("cell_index", 0),
+                    "cell_type": p.get("cell_type", ""),
+                    "preview": _match_preview(text, query),
+                    "distance": None,
+                    "match": "phrase" if _matches_query_phrase(text, query)
+                             else "tokens",
+                })
+        except Exception:
+            pass
+        for item in _search_code_comment_cells(client, query,
+                                                candidates=candidates):
+            _add(item)
+    else:
+        for item in _semantic_comment_cells(
+                client, query,
+                markdown_limit=min(max(wide, 50), 500),
+                code_limit=min(max(wide * 4, 200), 500)):
+            _add(item)
+        for item in _search_code_comment_cells(client, query,
+                                                candidates=candidates):
+            _add(item)
+
+    def _sort_key(item: dict[str, Any]) -> tuple[int, float]:
+        dist = item.get("distance")
+        return (_rank(item["match"]), dist if dist is not None else 1.0)
+
+    ordered = sorted(entries.values(), key=_sort_key)
+    return ordered[offset:offset + limit]
+
+
 def search_cells(query: str, target: str = "code",
                  mode: str = "semantic",
                  offset: int = 0, limit: int = 20,
                  ) -> dict[str, Any]:
     """Search ACL2Cell code or comments."""
+    if target == "comment":
+        results = search_comment_cells(query, mode=mode,
+                                       offset=offset, limit=limit)
+        return _envelope(results, total=None, offset=offset, limit=limit)
+
     client = get_client()
     cell = client.collections.get("ACL2Cell")
-    vec = "code_vector" if target == "code" else "comment_vector"
-    prop = "code_text" if target == "code" else "comment_text"
 
     if mode == "semantic":
         resp = cell.query.near_text(
             query=query, limit=limit, offset=offset,
-            target_vector=vec,
+            target_vector="code_vector",
             return_metadata=MetadataQuery(distance=True),
         )
     else:
         resp = cell.query.fetch_objects(
-            filters=Filter.by_property(prop).like(f"*{query}*"),
+            filters=Filter.by_property("code_text").like(f"*{query}*"),
             limit=limit, offset=offset,
         )
 
     results = []
     for obj in resp.objects:
         dist = getattr(obj.metadata, "distance", None) if obj.metadata else None
-        text = obj.properties.get(prop) or ""
+        text = obj.properties.get("code_text") or ""
         results.append({
             "notebook_source": obj.properties.get("notebook_source", ""),
             "cell_index": obj.properties.get("cell_index", 0),

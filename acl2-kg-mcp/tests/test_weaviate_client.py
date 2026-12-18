@@ -109,6 +109,21 @@ class TestSearchCells:
                             mode="keyword", limit=5)
         assert len(r["results"]) > 0
 
+    def test_comment_keyword_finds_lisp_comment(self) -> None:
+        """Lisp comments inside code cells are found under target='comment'."""
+        r = wc.search_cells("Recursive calls get renamed",
+                            target="comment", mode="keyword", limit=50)
+        keys = {(i["notebook_source"], i["cell_index"])
+                for i in r["results"]}
+        assert ("books/kestrel/apt/rename-calls.lisp", 6) in keys
+
+    def test_comment_semantic_finds_lisp_comment(self) -> None:
+        r = wc.search_cells("Recursive calls get renamed",
+                            target="comment", mode="semantic", limit=50)
+        keys = {(i["notebook_source"], i["cell_index"])
+                for i in r["results"]}
+        assert ("books/kestrel/apt/rename-calls.lisp", 6) in keys
+
     def test_code_keyword(self) -> None:
         r = wc.search_cells("defun", target="code",
                             mode="keyword", limit=5)

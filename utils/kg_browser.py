@@ -16,6 +16,8 @@ import weaviate
 from weaviate.classes.query import QueryReference, Filter, MetadataQuery
 from weaviate.util import generate_uuid5
 
+from acl2_kg_mcp.weaviate_client import search_comment_cells
+
 app = Flask(__name__)
 
 # ── Weaviate connection ──────────────────────────────────────────────
@@ -111,6 +113,17 @@ def search():
     client = _get_client()
     results = []
 
+    summary_cache: dict[str, dict[int, list[dict]]] = {}
+
+    def cell_summary_what(nb_src: str, ci: int) -> str:
+        if not nb_src or ci < 0:
+            return ""
+        if nb_src not in summary_cache:
+            summary_cache[nb_src] = _get_cell_summaries(
+                client, nb_src, version=version)
+        sl = summary_cache[nb_src].get(ci, [])
+        return sl[0].get("what", "") if sl else ""
+
     if target == "symbol":
         sym = client.collections.get("ACL2Symbol")
         if mode == "semantic":
@@ -140,13 +153,10 @@ def search():
             cell_ref = obj.references.get("definedInCell")
             if cell_ref and cell_ref.objects:
                 c = cell_ref.objects[0].properties
-                nb_src = c.get("notebook_source", "")
-                ci = c.get("cell_index", -1)
-                if nb_src and ci >= 0:
-                    sums = _get_cell_summaries(client, nb_src, version=version)
-                    sl = sums.get(ci, [])
-                    if sl:
-                        summary_what = sl[0].get("what", "")
+                summary_what = cell_summary_what(
+                    c.get("notebook_source", ""),
+                    c.get("cell_index", -1),
+                )
             results.append({
                 "type": "symbol",
                 "qn": obj.properties["qualified_name"],
@@ -156,43 +166,52 @@ def search():
                 "summary_what": summary_what,
             })
 
-    elif target in ("code", "comment"):
+    elif target == "comment":
+        # Comments include markdown cell text and Lisp comments extracted
+        # from code cells (see acl2_kg_mcp.weaviate_client).
+        for hit in search_comment_cells(q, mode=mode, offset=0, limit=limit,
+                                        client=client):
+            nb_src = hit.get("notebook_source", "")
+            ci = hit.get("cell_index", 0)
+            results.append({
+                "type": "comment",
+                "notebook": nb_src,
+                "cell_index": ci,
+                "cell_type": hit.get("cell_type", ""),
+                "preview": hit.get("preview", ""),
+                "distance": hit.get("distance"),
+                "match": hit.get("match", ""),
+                "summary_what": cell_summary_what(nb_src, ci),
+            })
+
+    elif target == "code":
         cell = client.collections.get("ACL2Cell")
-        vec = "code_vector" if target == "code" else "comment_vector"
-        prop = "code_text" if target == "code" else "comment_text"
 
         if mode == "semantic":
             resp = cell.query.near_text(
-                query=q, limit=limit, target_vector=vec,
+                query=q, limit=limit, target_vector="code_vector",
                 return_metadata=MetadataQuery(distance=True),
             )
         else:
             resp = cell.query.fetch_objects(
-                filters=Filter.by_property(prop).like(f"*{q}*"),
+                filters=Filter.by_property("code_text").like(f"*{q}*"),
                 limit=limit,
             )
         for obj in resp.objects:
-            text = obj.properties.get(prop) or ""
+            text = obj.properties.get("code_text") or ""
             dist = None
             if obj.metadata:
                 dist = getattr(obj.metadata, "distance", None)
-            # Get cell summary
             nb_src = obj.properties.get("notebook_source", "")
             ci = obj.properties.get("cell_index", 0)
-            summary_what = ""
-            if nb_src:
-                sums = _get_cell_summaries(client, nb_src, version=version)
-                sl = sums.get(ci, [])
-                if sl:
-                    summary_what = sl[0].get("what", "")
             results.append({
-                "type": target,
+                "type": "code",
                 "notebook": nb_src,
                 "cell_index": ci,
                 "cell_type": obj.properties.get("cell_type", ""),
                 "preview": text[:300],
                 "distance": dist,
-                "summary_what": summary_what,
+                "summary_what": cell_summary_what(nb_src, ci),
             })
 
     elif target == "summary":

@@ -64,7 +64,8 @@ async def list_tools() -> list[Tool]:
             description=(
                 "Unified ranked search across the ACL2 Knowledge Graph. "
                 "Search targets: symbol (ACL2 definitions), code (cell source code), "
-                "comment (markdown/comment cells), summary (LLM-generated summaries), "
+                "comment (markdown cells and Lisp comments in code cells), "
+                "summary (LLM-generated summaries), "
                 "docs (academic papers from DoclingPapers), "
                 "acl2_docs (READMEs, HTML, PDFs from the ACL2 source tree). "
                 "Results are ranked by semantic distance (semantic mode) or relevance (keyword mode). "
